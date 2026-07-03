@@ -486,14 +486,19 @@ body {
   border-radius: 11px;
 }
 /* Logo ad (e.g. the leaderboard): keep it whole on white so a dark logo reads
-   in every theme, instead of cropping like a full-bleed banner creative. */
+   in every theme, instead of cropping like a full-bleed banner creative.
+   Cap with an absolute max-height (percentage heights don't resolve reliably
+   for a flex-item image, which let it render full-size and get clipped). */
 .ad-slot-logo {
   background: #fff;
-  padding: 5px 12px;
+  padding: 6px 12px;
 }
 .ad-slot-logo img {
+  display: block;
   width: auto;
+  height: auto;
   max-width: 100%;
+  max-height: 40px;
   object-fit: contain;
   border-radius: 0;
 }
