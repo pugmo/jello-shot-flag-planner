@@ -914,7 +914,7 @@ function imageGridDims() {
 // Recompute the quantized result from the current controls + image.
 function computeImageResult() {
   const { cols, rows } = imageGridDims();
-  const nColors = clamp(parseInt(imgEls.colors.value, 10) || 6, 3, 12);
+  const nColors = clamp(parseInt(imgEls.colors.value, 10) || 6, 2, 12);
   const amount = clamp(parseInt(imgEls.vibrance.value, 10) || 0, 0, 100) / 100;
   const dither = imgEls.dither.checked;
   const dropBg = imgEls.dropBg.checked;
