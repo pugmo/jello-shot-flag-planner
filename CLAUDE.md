@@ -20,10 +20,11 @@ shared code paths.
 ## Trajectory
 
 This is heading toward a **public, monetized site on its own domain** (deployed
-via Cloudflare Pages). That's why the page carries an FAQ section, ad
-placeholders, and generic/occasion-neutral copy — it's meant to serve organic
-search traffic for any party, not just one holiday. Keep the occasion-neutral
-framing so the same page ranks and works for every occasion.
+via Cloudflare Pages, live at jelloshotplanner.com). That's why the page carries
+an FAQ section, ad units (a real sponsor plus placeholders), SEO/OG metadata, and
+generic/occasion-neutral copy — it's meant to serve organic search traffic for
+any party, not just one holiday. Keep the occasion-neutral framing so the same
+page ranks and works for every occasion.
 
 ## Stack & deployment
 
@@ -42,11 +43,14 @@ framing so the same page ranks and works for every occasion.
 
 - `index.html` — markup: header (brand + theme switcher), three-column layout
   (controls · grid+ad · prep/liquor), FAQ section, footer, the Instructions
-  modal, and a dismissible sticky ad bar. An inline `<head>` script sets the
-  theme before first paint to avoid a flash.
+  modal, the "Color from a photo" modal, and a dismissible sticky ad bar. An
+  inline `<head>` script sets the theme before first paint to avoid a flash;
+  the `<head>` also carries the SEO/OG/Twitter meta + JSON-LD.
 - `styles.css` — all styling. **Four theme token sets** at the top (light is the
   `:root` default, plus dark / sage / rose), each keyed off `:root[data-theme=…]`.
 - `app.js` — all logic. Single `state` object; functions rebuild DOM from it.
+- `ads/` — sponsor creatives (e.g. the 300×250 unit). `robots.txt`, `sitemap.xml`,
+  `og-image.png`, and its source `og-image.html` round out the static assets.
 - `README.md` — user-facing description.
 
 ## Architecture notes (app.js)
@@ -75,6 +79,17 @@ framing so the same page ranks and works for every occasion.
   by the PNG export (canvas can't read the CSS var gradient).
 - **`generateFlag()`** paints the default flag into the current grid. It's just
   one preset; it does not auto-resize. Keep presets optional and isolated.
+- **Photo → grid** (the "Color from a photo" modal) is an isolated module, all
+  its refs under `imgEls`. Fully client-side — the image never leaves the browser.
+  Pipeline: decode the image to linear light once (cached in `imgSrc`), average
+  per-cell in linear light (cached per grid size in `imgCellCache`), convert to
+  **OKLab**, apply vibrance/auto-contrast, then quantize (median-cut seed →
+  k-means → merge near-duplicate flavors) and assign each cell nearest — or
+  Floyd–Steinberg dither across the grid. Optional drop-background empties cells
+  when one color dominates the border. `applyImageToGrid()` commits the result
+  and stashes the prior state for a one-level `undoImageToGrid()`. Grid size
+  follows the photo's aspect ratio, capped at 60 × 40. Color-space math
+  (`srgbToLinear` / `rgbLinToOklab` / `oklabToHex`) is pure and unit-testable.
 
 ## Conventions
 

@@ -12,6 +12,7 @@ It ships with a US flag as the default layout so the page is never blank, but it
 - **Paintable grid** — click or drag to paint cells. Right-click erases.
 - **Any shape** — rectangle, circle, star, heart, triangle, or diamond. Cells outside the shape turn off and aren't counted.
 - **Full color picker** — add any colors, rename them (e.g. flavor labels), remove any swatch.
+- **Color from a photo** — upload a photo or logo and auto-convert it into a bounded dot design, with a live preview. Runs entirely in your browser; the image never leaves your device.
 - **Resizable grid** — set columns × rows. Clear the grid in one click.
 - **Live prep list** — running count of each color and the total number of shots.
 - **Liquor & shopping list** — a strength slider sets how strong each jello shot is vs. a traditional 1.5 oz shot, then totals the gelatin boxes and spirit (in oz / cups / bottles) for what you've painted. Each color is treated as its own flavor/box.
@@ -19,6 +20,24 @@ It ships with a US flag as the default layout so the page is never blank, but it
 - **Four themes** — Light (default), Dark, Sage, Rosé. Follows your OS by default and remembers your pick.
 - **Loads a US flag by default** — a clean 13-stripe flag with a solid Bright Blue canton (23 × 13).
 - **Export PNG** — save a picture of the plan to print or share.
+
+### Color from a photo
+
+Upload a photo or logo and the planner turns it into a buyable dot design — the
+key trick is that it always reduces to a **small, bounded set of flavors** so the
+shopping list stays real. The whole pipeline runs client-side (no upload). A live
+preview updates as you tweak:
+
+- **Detail** — grid size. Keeps the photo's aspect ratio and caps at the app's 60 × 40.
+- **Flavors** — how many colors to quantize to (3–12, default 6). The result can land lower if near-identical colors merge.
+- **Vibrance** — auto-contrast + a saturation boost so the dots pop (0 = untouched).
+- **Dither** — Floyd–Steinberg error diffusion; smoother gradients at low flavor counts, at the cost of a busier, speckled look.
+- **Drop background** — if one color dominates the border, those cells become empty instead of a flavor (great for logos on a solid backdrop).
+
+Under the hood it samples each cell in linear light, then quantizes and matches
+colors in **OKLab** (a perceptual space) so the result looks the way your eye
+expects. **Apply to grid** replaces the palette and grid; **Undo photo** restores
+your previous design.
 
 ### Strength model
 
