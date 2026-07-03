@@ -600,6 +600,278 @@ function exportPng() {
   link.click();
 }
 
+// --- Photo → grid ---------------------------------------------------------
+// Turn an uploaded image into a bounded dot design: sample one average color
+// per cell, quantize the whole image down to N flavors (median cut), and paint.
+// Fully client-side; the image never leaves the browser. Isolated like a preset.
+const imgEls = {
+  overlay: document.getElementById('imageOverlay'),
+  drop: document.getElementById('imageDrop'),
+  file: document.getElementById('imageFile'),
+  dropText: document.getElementById('dropText'),
+  preview: document.getElementById('imagePreview'),
+  detail: document.getElementById('imgDetail'),
+  detailReadout: document.getElementById('imgDetailReadout'),
+  colors: document.getElementById('imgColors'),
+  colorsReadout: document.getElementById('imgColorsReadout'),
+  meta: document.getElementById('imgMeta'),
+  apply: document.getElementById('applyImage'),
+  cancel: document.getElementById('cancelImage'),
+  close: document.getElementById('closeImage'),
+  fromPhoto: document.getElementById('fromPhoto'),
+  undoPhoto: document.getElementById('undoPhoto'),
+};
+
+let imgImage = null;      // the loaded HTMLImageElement
+let imgResult = null;     // last computed { cols, rows, palette, cells }
+let imgRaf = 0;           // rAF handle to coalesce slider input
+let imgSnapshot = null;   // pre-apply state, for one-level undo
+
+// Average color of each cell: draw the image scaled to cols×rows (the browser
+// box-filters each region) and read it back. Transparency composites over white.
+function sampleGrid(img, cols, rows) {
+  const c = document.createElement('canvas');
+  c.width = cols;
+  c.height = rows;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, cols, rows);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(img, 0, 0, cols, rows);
+  const d = ctx.getImageData(0, 0, cols, rows).data;
+  const px = [];
+  for (let i = 0; i < cols * rows; i++) {
+    const k = i * 4;
+    px.push([d[k], d[k + 1], d[k + 2]]);
+  }
+  return px;
+}
+
+// Median-cut quantization → up to n representative colors.
+function medianCut(pixels, n) {
+  if (!pixels.length) return [[0, 0, 0]];
+  let buckets = [pixels];
+  while (buckets.length < n) {
+    let bestIdx = -1;
+    let bestRange = -1;
+    let bestChan = 0;
+    buckets.forEach((b, idx) => {
+      if (b.length < 2) return;
+      const r = bucketRanges(b);
+      const chan = r.indexOf(Math.max(r[0], r[1], r[2]));
+      if (r[chan] > bestRange) {
+        bestRange = r[chan];
+        bestIdx = idx;
+        bestChan = chan;
+      }
+    });
+    if (bestIdx < 0) break; // nothing left to split
+    const b = buckets[bestIdx];
+    b.sort((p, q) => p[bestChan] - q[bestChan]);
+    const mid = b.length >> 1;
+    buckets.splice(bestIdx, 1, b.slice(0, mid), b.slice(mid));
+  }
+  return buckets.map(avgColor);
+}
+
+function bucketRanges(b) {
+  const lo = [255, 255, 255];
+  const hi = [0, 0, 0];
+  for (const p of b) {
+    for (let c = 0; c < 3; c++) {
+      if (p[c] < lo[c]) lo[c] = p[c];
+      if (p[c] > hi[c]) hi[c] = p[c];
+    }
+  }
+  return [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+}
+
+function avgColor(b) {
+  const s = [0, 0, 0];
+  for (const p of b) {
+    s[0] += p[0];
+    s[1] += p[1];
+    s[2] += p[2];
+  }
+  const n = b.length || 1;
+  return [Math.round(s[0] / n), Math.round(s[1] / n), Math.round(s[2] / n)];
+}
+
+function nearestRep(color, reps) {
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < reps.length; i++) {
+    const dr = color[0] - reps[i][0];
+    const dg = color[1] - reps[i][1];
+    const db = color[2] - reps[i][2];
+    const d = dr * dr + dg * dg + db * db;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function rgbToHex([r, g, b]) {
+  const h = (v) => v.toString(16).padStart(2, '0');
+  return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+// Grid dimensions from the Detail slider, keeping the photo's aspect ratio and
+// respecting the app's max grid (60 × 40).
+function imageGridDims() {
+  const detail = clamp(parseInt(imgEls.detail.value, 10) || 24, 10, 40);
+  const ar = imgImage.naturalWidth / imgImage.naturalHeight;
+  let cols;
+  let rows;
+  if (ar >= 1) {
+    cols = detail;
+    rows = Math.max(1, Math.round(detail / ar));
+  } else {
+    rows = detail;
+    cols = Math.max(1, Math.round(detail * ar));
+  }
+  return { cols: clamp(cols, 1, 60), rows: clamp(rows, 1, 40) };
+}
+
+// Recompute the quantized result from the current sliders + image.
+function computeImageResult() {
+  const { cols, rows } = imageGridDims();
+  const nColors = clamp(parseInt(imgEls.colors.value, 10) || 6, 3, 12);
+  const px = sampleGrid(imgImage, cols, rows);
+  const reps = medianCut(px.slice(), nColors);
+
+  // Paint each cell its nearest representative, then build the palette from the
+  // colors actually used (in first-appearance order) so there are no empty flavors.
+  const cells = new Array(cols * rows);
+  const order = [];
+  const nameByHex = new Map();
+  for (let i = 0; i < px.length; i++) {
+    const hex = rgbToHex(reps[nearestRep(px[i], reps)]);
+    cells[i] = hex;
+    if (!nameByHex.has(hex)) {
+      nameByHex.set(hex, `Photo ${order.length + 1}`);
+      order.push(hex);
+    }
+  }
+  const palette = order.map((hex) => ({ hex, name: nameByHex.get(hex) }));
+  return { cols, rows, palette, cells };
+}
+
+function drawImagePreview(result) {
+  const cvs = imgEls.preview;
+  const cell = clamp(Math.floor(340 / result.cols), 4, 18);
+  const w = result.cols * cell;
+  const h = result.rows * cell;
+  cvs.width = w;
+  cvs.height = h;
+  const ctx = cvs.getContext('2d');
+  const bg = (THEME_PNG[state.theme] || THEME_PNG.light).bg;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  const rad = (cell / 2) * 0.86;
+  for (let i = 0; i < result.cells.length; i++) {
+    const col = i % result.cols;
+    const row = Math.floor(i / result.cols);
+    ctx.fillStyle = result.cells[i];
+    ctx.beginPath();
+    ctx.arc(col * cell + cell / 2, row * cell + cell / 2, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function refreshImagePreview() {
+  imgRaf = 0;
+  if (!imgImage) return;
+  imgResult = computeImageResult();
+  drawImagePreview(imgResult);
+  imgEls.detailReadout.textContent = `${imgResult.cols}×${imgResult.rows}`;
+  imgEls.colorsReadout.textContent = imgEls.colors.value;
+  imgEls.meta.textContent =
+    `${imgResult.cols} × ${imgResult.rows} cells · ${imgResult.palette.length} flavor${imgResult.palette.length === 1 ? '' : 's'}`;
+}
+
+function scheduleImagePreview() {
+  if (imgRaf) return;
+  imgRaf = requestAnimationFrame(refreshImagePreview);
+}
+
+function loadImageFile(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    imgImage = img;
+    imgEls.detail.disabled = false;
+    imgEls.colors.disabled = false;
+    imgEls.apply.disabled = false;
+    imgEls.dropText.textContent = `${file.name} — looks good? Tweak the sliders below.`;
+    refreshImagePreview();
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    imgEls.meta.textContent = "Couldn't read that image — try a different file.";
+  };
+  img.src = url;
+}
+
+function openImageModal() {
+  imgEls.overlay.hidden = false;
+  if (!imgImage) {
+    imgEls.meta.textContent = 'Choose a photo to get started.';
+  } else {
+    refreshImagePreview();
+  }
+}
+function closeImageModal() { imgEls.overlay.hidden = true; }
+
+function applyImageToGrid() {
+  if (!imgResult) return;
+  // Stash current state for one-level undo.
+  imgSnapshot = {
+    cols: state.cols,
+    rows: state.rows,
+    shape: state.shape,
+    selected: state.selected,
+    palette: state.palette.map((c) => ({ ...c })),
+    cells: state.cells.slice(),
+  };
+  state.cols = imgResult.cols;
+  state.rows = imgResult.rows;
+  state.shape = 'rectangle'; // a photo is rectangular; user can re-apply a shape after
+  state.palette = imgResult.palette.map((c) => ({ ...c }));
+  state.cells = imgResult.cells.slice();
+  state.selected = state.palette[0] ? state.palette[0].hex : ERASER;
+  els.cols.value = state.cols;
+  els.rows.value = state.rows;
+  recomputeActive();
+  buildShapeButtons();
+  buildPalette();
+  buildGrid();
+  imgEls.undoPhoto.hidden = false;
+  closeImageModal();
+}
+
+function undoImageToGrid() {
+  if (!imgSnapshot) return;
+  state.cols = imgSnapshot.cols;
+  state.rows = imgSnapshot.rows;
+  state.shape = imgSnapshot.shape;
+  state.selected = imgSnapshot.selected;
+  state.palette = imgSnapshot.palette.map((c) => ({ ...c }));
+  state.cells = imgSnapshot.cells.slice();
+  els.cols.value = state.cols;
+  els.rows.value = state.rows;
+  recomputeActive();
+  buildShapeButtons();
+  buildPalette();
+  buildGrid();
+  imgSnapshot = null;
+  imgEls.undoPhoto.hidden = true;
+}
+
 // --- Pointer painting ---
 function indexFromEvent(e) {
   const target = e.target.closest('.cell');
@@ -660,6 +932,30 @@ window.addEventListener('keydown', (e) => {
 // Ad bar dismiss
 els.adbarClose.addEventListener('click', () => {
   document.body.classList.add('adbar-dismissed');
+});
+
+// Photo → grid
+imgEls.fromPhoto.addEventListener('click', openImageModal);
+imgEls.close.addEventListener('click', closeImageModal);
+imgEls.cancel.addEventListener('click', closeImageModal);
+imgEls.overlay.addEventListener('click', (e) => {
+  if (e.target === imgEls.overlay) closeImageModal();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !imgEls.overlay.hidden) closeImageModal();
+});
+imgEls.file.addEventListener('change', (e) => loadImageFile(e.target.files[0]));
+imgEls.detail.addEventListener('input', scheduleImagePreview);
+imgEls.colors.addEventListener('input', scheduleImagePreview);
+imgEls.apply.addEventListener('click', applyImageToGrid);
+imgEls.undoPhoto.addEventListener('click', undoImageToGrid);
+['dragover', 'dragleave', 'drop'].forEach((type) => {
+  imgEls.drop.addEventListener(type, (e) => {
+    e.preventDefault();
+    if (type === 'dragover') imgEls.drop.classList.add('dragover');
+    else imgEls.drop.classList.remove('dragover');
+    if (type === 'drop' && e.dataTransfer.files[0]) loadImageFile(e.dataTransfer.files[0]);
+  });
 });
 
 // --- Init ---

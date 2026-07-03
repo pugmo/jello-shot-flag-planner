@@ -642,3 +642,49 @@ body.adbar-dismissed .adbar { display: none; }
   color: var(--muted);
   font: 500 0.82rem/1.5 var(--font-body);
 }
+
+/* ---- Photo → grid modal ---- */
+.modal-image { max-width: 420px; }
+.dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 64px;
+  padding: 14px;
+  margin-bottom: 14px;
+  border: 1.5px dashed var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font: 600 0.85rem/1.4 var(--font-body);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.dropzone:hover,
+.dropzone.dragover {
+  border-color: var(--accent);
+  background: var(--panel-2);
+  color: var(--text);
+}
+.image-preview-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 12px;
+  margin-bottom: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.image-preview {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.modal-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+.modal-actions .btn { margin-top: 0; }

@@ -117,6 +117,13 @@
       </div>
 
       <div class="control-group">
+        <h2>Image</h2>
+        <button id="fromPhoto" class="btn">🖼 Color from photo…</button>
+        <button id="undoPhoto" class="btn" hidden>↩ Undo photo</button>
+        <p class="hint">Turn a photo or logo into a dot design. Runs entirely in your browser — the image never leaves your device.</p>
+      </div>
+
+      <div class="control-group">
         <h2>Export</h2>
         <button id="exportPng" class="btn">⬇ Export PNG</button>
       </div>
@@ -213,6 +220,44 @@
         <li><span class="step-n">5</span><span>Chill until firm. Refrigerate at least 3–4 hours (overnight is best). Make them 1–3 days ahead and keep covered.</span></li>
       </ol>
       <p class="modal-foot">Based on a standard vodka jello-shot recipe. Swap vodka for any 80-proof spirit. Please drink responsibly.</p>
+    </div>
+  </div>
+
+  <!-- Photo → grid modal -->
+  <div class="modal-overlay" id="imageOverlay" hidden>
+    <div class="modal modal-image" role="dialog" aria-modal="true" aria-label="Color from a photo">
+      <div class="modal-head">
+        <h2>Color from a photo</h2>
+        <button class="modal-close" id="closeImage" aria-label="Close">×</button>
+      </div>
+
+      <label class="dropzone" id="imageDrop">
+        <input type="file" id="imageFile" accept="image/*" hidden />
+        <span id="dropText">Click to choose a photo, or drop one here</span>
+      </label>
+
+      <div class="image-preview-wrap">
+        <canvas id="imagePreview" class="image-preview" width="340" height="200"></canvas>
+      </div>
+
+      <label class="slider-label">
+        <span class="slider-top">Detail <span id="imgDetailReadout"></span></span>
+        <input id="imgDetail" type="range" min="10" max="40" step="1" value="24" disabled />
+        <span class="slider-ends"><span>chunky</span><span>fine</span></span>
+      </label>
+
+      <label class="slider-label">
+        <span class="slider-top">Flavors <span id="imgColorsReadout"></span></span>
+        <input id="imgColors" type="range" min="3" max="12" step="1" value="6" disabled />
+        <span class="slider-ends"><span>3</span><span>12</span></span>
+      </label>
+
+      <p class="hint" id="imgMeta">Choose a photo to get started.</p>
+
+      <div class="modal-actions">
+        <button id="applyImage" class="btn btn-primary" disabled>Apply to grid</button>
+        <button id="cancelImage" class="btn">Cancel</button>
+      </div>
     </div>
   </div>
 
