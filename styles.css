@@ -485,6 +485,18 @@ body {
   object-fit: cover;
   border-radius: 11px;
 }
+/* Logo ad (e.g. the leaderboard): keep it whole on white so a dark logo reads
+   in every theme, instead of cropping like a full-bleed banner creative. */
+.ad-slot-logo {
+  background: #fff;
+  padding: 5px 12px;
+}
+.ad-slot-logo img {
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 0;
+}
 
 .adbar {
   position: fixed;
