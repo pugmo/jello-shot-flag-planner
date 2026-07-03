@@ -3,15 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jelly Shot Layout Planner 🎆</title>
-  <meta name="description" content="Plan a jelly shot layout in any shape. Paint a grid, pick any colors, choose a shape, and get a per-color prep list." />
+  <title>Jello Shot Planner — Grid Calculator &amp; Shopping List</title>
+  <meta name="description" content="Design a jello shot layout on a grid, pick any colors, and get an exact prep &amp; shopping list — gelatin boxes and spirit — for any party." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🍮</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Set the theme before first paint to avoid a flash of the wrong palette. -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('jspl:theme');
+        var t = saved || (window.matchMedia &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = t;
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎆</text></svg>" />
 </head>
 <body>
   <header class="topbar">
-    <h1>🎆 Jelly Shot Layout Planner</h1>
-    <p class="tagline">Pick a shape, paint your colors, get your prep list.</p>
+    <div class="brand">
+      <h1>Jello Shot Planner</h1>
+      <p class="tagline">Paint a grid, pick your colors, and get an exact prep &amp; shopping list for any party.</p>
+    </div>
+    <div class="theme-switch" id="themeSwitch" role="group" aria-label="Color theme">
+      <button type="button" data-theme="light">Light</button>
+      <button type="button" data-theme="dark">Dark</button>
+      <button type="button" data-theme="sage">Sage</button>
+      <button type="button" data-theme="rose">Rosé</button>
+    </div>
   </header>
 
   <main class="layout">
@@ -27,10 +51,8 @@
             <input id="rows" type="number" min="1" max="40" value="13" />
           </label>
         </div>
-        <label class="target-label">Target shots
-          <input id="target" type="number" min="1" max="2000" value="250" />
-        </label>
-        <button id="applyGrid" class="btn">Resize grid</button>
+        <button id="applyGrid" class="btn btn-primary">Resize grid</button>
+        <button id="clearGrid" class="btn">Clear grid</button>
       </div>
 
       <div class="control-group">
@@ -42,10 +64,8 @@
       <div class="control-group">
         <h2>Colors</h2>
         <div id="palette" class="palette"></div>
-        <div class="palette-actions">
-          <button id="addColor" class="btn">+ Add color</button>
-          <input id="colorInput" type="color" value="#2e8b57" hidden />
-        </div>
+        <button id="addColor" class="btn">+ Add color</button>
+        <input id="colorInput" type="color" value="#2e8b57" hidden />
         <p class="hint">
           Click/drag to paint · right-click erases ·
           double-click a swatch to rename · shift-click a swatch to remove.
@@ -54,22 +74,28 @@
 
       <div class="control-group">
         <h2>Export</h2>
-        <button id="exportPng" class="btn">Export PNG</button>
+        <button id="exportPng" class="btn">⬇ Export PNG</button>
       </div>
     </section>
 
-    <!-- Grid -->
-    <section class="panel stage" aria-label="Layout grid">
-      <div id="grid" class="grid" role="grid"></div>
-    </section>
+    <!-- Grid + inline ad -->
+    <div class="col-center">
+      <section class="panel stage" aria-label="Layout grid">
+        <div id="grid" class="grid" role="grid"></div>
+      </section>
+      <aside class="ad-mrec" aria-hidden="true">
+        <div class="ad-label">Advertisement</div>
+        <div class="ad-slot ad-slot-mrec"><span>300 × 250<br />ad unit</span></div>
+      </aside>
+    </div>
 
     <!-- Right column: prep list + liquor -->
     <div class="col-right">
       <aside class="panel tally" aria-label="Counts">
         <h2>Prep List</h2>
-        <p class="total">Total shots: <strong id="totalCount">0</strong> <span id="targetNote"></span></p>
+        <p class="total">Total shots: <strong id="totalCount">0</strong></p>
         <ul id="tallyList" class="tally-list"></ul>
-        <p class="hint">Each cell = one jelly shot. Make this many of each color.</p>
+        <p class="hint">Each cell = one jello shot. Make this many of each color.</p>
       </aside>
 
       <section class="panel liquor" aria-label="Liquor and ingredients">
@@ -80,22 +106,76 @@
           <input id="strength" type="range" min="0.1" max="0.55" step="0.05" value="0.25" />
           <span class="slider-ends"><span>light</span><span>strong</span></span>
         </label>
-        <p class="hint" id="strengthRatio"></p>
 
-        <label class="target-label">Shots per box (yield)
+        <label class="field-label">Shots per box (yield)
           <input id="yield" type="number" min="1" max="24" value="10" />
         </label>
 
         <ul id="liquorOutput" class="liquor-list"></ul>
-        <p class="hint" id="liquorNote"></p>
-        <p class="hint">Based on the Bread Booze Bacon vodka jelly shot recipe. Swap vodka for any 80-proof spirit.</p>
+        <p class="hint warn" id="liquorNote" hidden></p>
+
+        <button id="openInstructions" class="btn btn-wide">📖 Instructions</button>
       </section>
     </div>
   </main>
 
+  <!-- FAQ -->
+  <section class="faq" aria-label="Frequently asked questions">
+    <h2 class="faq-title">Jello Shot FAQ</h2>
+    <p class="faq-sub">Quantities, timing, and liquor — the questions every host runs into.</p>
+    <div class="faq-list">
+      <div class="faq-item">
+        <h3>How many jello shots should I make per person?</h3>
+        <p>Plan on 2 to 4 jello shots per guest for a casual party, or 4 to 6 for a heavier-drinking crowd. A jello shot is roughly a quarter of a regular shot, so they go fast. For 25 guests, 75 to 100 shots is a safe middle.</p>
+      </div>
+      <div class="faq-item">
+        <h3>How much vodka goes in jello shots?</h3>
+        <p>A standard batch uses one 3 oz box of gelatin with 1 cup boiling water and 1 cup cold liquid, with the cold cup split between vodka and cold water. About half a cup of vodka per box gives a noticeable but balanced kick; three-quarters of a cup is strong. One 3 oz box yields roughly 10 shots.</p>
+      </div>
+      <div class="faq-item">
+        <h3>How far in advance can I make jello shots?</h3>
+        <p>Make them 1 to 3 days ahead. They need at least 3 to 4 hours to set, and longer is better. Keep them refrigerated and covered; they hold well for several days.</p>
+      </div>
+      <div class="faq-item">
+        <h3>How many jello shots does one box make?</h3>
+        <p>About 10 shots per 3 oz box when poured into standard 2 oz plastic cups filled partway. The planner calculates the exact box count for your design automatically.</p>
+      </div>
+      <div class="faq-item">
+        <h3>What liquor works best for jello shots?</h3>
+        <p>Vodka is the standard because it is neutral and lets the flavor come through. Rum, tequila, and flavored vodkas also work. Avoid using too much high-proof alcohol, since excess alcohol stops the gelatin from setting.</p>
+      </div>
+    </div>
+  </section>
+
   <footer class="footer">
-    <p>Built for the 4th 🎆 — pick a shape, paint, and read off your prep list.</p>
+    <p>Each cell is one jello shot — paint your design, then read off the prep list. Please drink responsibly. 🍮</p>
   </footer>
+
+  <!-- Instructions modal -->
+  <div class="modal-overlay" id="modalOverlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-label="How to make jello shots">
+      <div class="modal-head">
+        <h2>How to make jello shots</h2>
+        <button class="modal-close" id="closeInstructions" aria-label="Close">×</button>
+      </div>
+      <p class="modal-summary" id="recipeSummary"></p>
+      <ol class="steps">
+        <li><span class="step-n">1</span><span>Set out your cups. Use 2 oz plastic portion cups — one per shot. Line them up on a tray that fits in your fridge.</span></li>
+        <li><span class="step-n">2</span><span>Dissolve the gelatin. For each color, empty one 3 oz box into a bowl and stir in <strong>1 cup boiling water</strong> for at least 2 minutes, until fully dissolved.</span></li>
+        <li><span class="step-n">3</span><span>Add the cold mix. Stir in <strong id="recipeColdLine">1 cup of cold liquid</strong> — split between chilled vodka and cold water. More vodka = stronger shots, but too much stops them setting.</span></li>
+        <li><span class="step-n">4</span><span>Pour. Fill each cup partway — about <strong id="recipeYieldLine">10 shots per box</strong>. A measuring cup with a spout makes this clean.</span></li>
+        <li><span class="step-n">5</span><span>Chill until firm. Refrigerate at least 3–4 hours (overnight is best). Make them 1–3 days ahead and keep covered.</span></li>
+      </ol>
+      <p class="modal-foot">Based on a standard vodka jello-shot recipe. Swap vodka for any 80-proof spirit. Please drink responsibly.</p>
+    </div>
+  </div>
+
+  <!-- Sticky ad bar -->
+  <div class="adbar" id="adbar" aria-hidden="true">
+    <span class="ad-label">Ad</span>
+    <div class="ad-slot ad-slot-leaderboard"><span>responsive leaderboard · 728 × 90 / 320 × 50</span></div>
+    <button class="adbar-close" id="adbarClose" aria-label="Dismiss ad">×</button>
+  </div>
 
   <script src="app.js"></script>
 </body>

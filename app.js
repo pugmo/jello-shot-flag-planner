@@ -41,7 +41,7 @@ const state = {
   cols: 23,
   rows: 13,
   shape: 'rectangle',
-  target: 250,
+  theme: 'light',
   cells: [],          // hex string or null, length cols*rows
   active: [],         // boolean per cell, derived from shape mask
   palette: DEFAULT_PALETTE.map((c) => ({ ...c })),
@@ -67,21 +67,37 @@ const els = {
   palette: document.getElementById('palette'),
   cols: document.getElementById('cols'),
   rows: document.getElementById('rows'),
-  target: document.getElementById('target'),
   applyGrid: document.getElementById('applyGrid'),
+  clearGrid: document.getElementById('clearGrid'),
   addColor: document.getElementById('addColor'),
   colorInput: document.getElementById('colorInput'),
   exportPng: document.getElementById('exportPng'),
   totalCount: document.getElementById('totalCount'),
-  targetNote: document.getElementById('targetNote'),
   tallyList: document.getElementById('tallyList'),
   strength: document.getElementById('strength'),
   strengthReadout: document.getElementById('strengthReadout'),
-  strengthRatio: document.getElementById('strengthRatio'),
   yield: document.getElementById('yield'),
   liquorOutput: document.getElementById('liquorOutput'),
   liquorNote: document.getElementById('liquorNote'),
+  themeSwitch: document.getElementById('themeSwitch'),
+  openInstructions: document.getElementById('openInstructions'),
+  closeInstructions: document.getElementById('closeInstructions'),
+  modalOverlay: document.getElementById('modalOverlay'),
+  recipeSummary: document.getElementById('recipeSummary'),
+  recipeColdLine: document.getElementById('recipeColdLine'),
+  recipeYieldLine: document.getElementById('recipeYieldLine'),
+  adbar: document.getElementById('adbar'),
+  adbarClose: document.getElementById('adbarClose'),
 };
+
+// Per-theme colors for PNG export (canvas can't read the CSS var gradient).
+const THEME_PNG = {
+  light: { bg: '#eeeff1', empty: '#eceef1' },
+  dark: { bg: '#14151a', empty: '#2a2e39' },
+  sage: { bg: '#f5f6f4', empty: '#e7ebe5' },
+  rose: { bg: '#faf5f6', empty: '#f0e4e8' },
+};
+const THEMES = ['light', 'dark', 'sage', 'rose'];
 
 const paletteEntry = (hex) =>
   state.palette.find((c) => c.hex.toLowerCase() === String(hex).toLowerCase());
@@ -277,18 +293,6 @@ function updateTally() {
 
   els.totalCount.textContent = total;
 
-  const note = els.targetNote;
-  const target = state.target;
-  note.className = '';
-  if (total > target) {
-    note.textContent = `— ${total - target} over ${target}`;
-    note.classList.add('over');
-  } else if (total < target) {
-    note.textContent = `— ${target - total} to go to ${target}`;
-  } else {
-    note.textContent = '';
-  }
-
   // Show only colors actually used, in palette order then any painted extras.
   const rows = [];
   const seen = new Set();
@@ -337,12 +341,20 @@ function updateLiquor() {
   const coldPerBox = NONBOIL_CUP_OZ - vodkaPerBox;  // fl oz; negative = won't set
   const willSet = coldPerBox >= 0;
 
-  // strength readouts
   els.strengthReadout.textContent = `${strength.toFixed(2)}× a shot`;
-  const perRegular = strength > 0 ? 1 / strength : 0;
-  const nice = Number.isInteger(perRegular) ? perRegular : perRegular.toFixed(1);
-  els.strengthRatio.textContent =
-    `1 jelly shot ≈ ${fmtOz(vodkaPerShot)} of spirit — about ${nice} jelly shots = 1 regular shot.`;
+
+  // Live recipe lines inside the Instructions modal.
+  if (willSet) {
+    els.recipeColdLine.textContent =
+      `${fmtCups(vodkaPerBox)} chilled vodka + ${fmtCups(coldPerBox)} cold water (1 cup total)`;
+  } else {
+    els.recipeColdLine.textContent =
+      'up to 1 cup chilled vodka (currently too strong to set — lower the strength)';
+  }
+  els.recipeYieldLine.textContent = `${yld} shots per box`;
+  els.recipeSummary.textContent =
+    `Your settings: ${fmtOz(vodkaPerBox)} of spirit per 3 oz box, yielding ${yld} shots each. ` +
+    'Adjust the strength and yield to update these steps.';
 
   // boxes per flavor (only colors actually used)
   const used = state.tallyRows.filter((r) => r.n > 0);
@@ -354,8 +366,6 @@ function updateLiquor() {
   });
 
   const totalVodka = totalBoxes * vodkaPerBox;
-  const totalBoil = totalBoxes * CUP_OZ;
-  const totalCold = totalBoxes * Math.max(0, coldPerBox);
 
   const items = [
     {
@@ -370,18 +380,6 @@ function updateLiquor() {
       name: 'Vodka / spirit',
       val: fmtOz(totalVodka),
       sub: `${fmtCups(totalVodka)} · ${fmtBottles(totalVodka)}`,
-    },
-    {
-      icon: '♨️',
-      name: 'Boiling water',
-      val: fmtCups(totalBoil),
-      sub: `${fmtOz(totalBoil)} · 1 cup per box`,
-    },
-    {
-      icon: '💧',
-      name: 'Cold water',
-      val: willSet ? fmtCups(totalCold) : '0 cups',
-      sub: willSet ? fmtOz(totalCold) : 'none at this strength',
     },
   ];
 
@@ -426,14 +424,16 @@ function updateLiquor() {
     els.liquorOutput.appendChild(li);
   });
 
-  els.liquorNote.className = 'hint';
+  // Safety cue: only surfaced when the mix won't set, so it doesn't compete
+  // with the shopping numbers the rest of the time. Full recipe math lives in
+  // the Instructions modal.
   if (!willSet) {
-    els.liquorNote.classList.add('warn');
+    els.liquorNote.hidden = false;
     els.liquorNote.textContent =
-      '⚠️ Too much spirit to set! At this strength the vodka exceeds 1 cup per box with no water to firm it up. Lower the strength.';
+      '⚠️ Too much spirit to set — the vodka exceeds 1 cup per box with no water to firm it up. Lower the strength.';
   } else {
-    els.liquorNote.textContent =
-      `Per box: ${fmtOz(vodkaPerBox)} spirit + ${fmtOz(coldPerBox)} cold water + 1 cup boiling water → ${yld} shots.`;
+    els.liquorNote.hidden = true;
+    els.liquorNote.textContent = '';
   }
 }
 
@@ -521,6 +521,56 @@ function resizeGrid() {
 
 function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
 
+// --- Clear ---
+function clearGrid() {
+  state.cells = new Array(state.cols * state.rows).fill(EMPTY);
+  recomputeActive();
+  buildGrid();
+}
+
+// --- Theme ---
+// The theme sets a data-theme attribute on <html>; styles.css does the rest.
+// A user's explicit choice is remembered; otherwise we follow the OS.
+function setTheme(name, userInitiated) {
+  if (!THEMES.includes(name)) name = 'light';
+  state.theme = name;
+  document.documentElement.dataset.theme = name;
+  els.themeSwitch.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.theme === name);
+  });
+  if (userInitiated) {
+    try { localStorage.setItem('jspl:theme', name); } catch (e) { /* ignore */ }
+  }
+}
+
+function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem('jspl:theme'); } catch (e) { /* ignore */ }
+  const prefersDark = window.matchMedia &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches;
+  setTheme(saved || (prefersDark ? 'dark' : 'light'), false);
+
+  els.themeSwitch.querySelectorAll('button').forEach((b) => {
+    b.addEventListener('click', () => setTheme(b.dataset.theme, true));
+  });
+
+  // Follow OS changes only while the user hasn't picked a theme themselves.
+  if (window.matchMedia) {
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const onScheme = (e) => {
+      let chosen = null;
+      try { chosen = localStorage.getItem('jspl:theme'); } catch (err) { /* ignore */ }
+      if (!chosen) setTheme(e.matches ? 'dark' : 'light', false);
+    };
+    if (mql.addEventListener) mql.addEventListener('change', onScheme);
+    else if (mql.addListener) mql.addListener(onScheme);
+  }
+}
+
+// --- Instructions modal ---
+function openModal() { els.modalOverlay.hidden = false; }
+function closeModal() { els.modalOverlay.hidden = true; }
+
 // --- PNG export (draws active cells as filled circles) ---
 function exportPng() {
   const cell = 24, gap = 3, pad = 12;
@@ -530,7 +580,8 @@ function exportPng() {
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#0f1424';
+  const png = THEME_PNG[state.theme] || THEME_PNG.light;
+  ctx.fillStyle = png.bg;
   ctx.fillRect(0, 0, w, h);
   for (let i = 0; i < state.cells.length; i++) {
     if (!state.active[i]) continue;
@@ -538,7 +589,7 @@ function exportPng() {
     const row = Math.floor(i / state.cols);
     const x = pad + col * (cell + gap);
     const y = pad + row * (cell + gap);
-    ctx.fillStyle = state.cells[i] || '#232a47';
+    ctx.fillStyle = state.cells[i] || png.empty;
     ctx.beginPath();
     ctx.arc(x + cell / 2, y + cell / 2, cell / 2, 0, Math.PI * 2);
     ctx.fill();
@@ -582,11 +633,7 @@ els.grid.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // --- Wire up controls ---
 els.applyGrid.addEventListener('click', resizeGrid);
-els.target.addEventListener('change', () => {
-  state.target = clamp(parseInt(els.target.value, 10) || 1, 1, 2000);
-  els.target.value = state.target;
-  updateTally();
-});
+els.clearGrid.addEventListener('click', clearGrid);
 els.strength.addEventListener('input', () => {
   state.strength = parseFloat(els.strength.value);
   updateLiquor();
@@ -600,7 +647,23 @@ els.addColor.addEventListener('click', () => els.colorInput.click());
 els.colorInput.addEventListener('input', (e) => addColor(e.target.value));
 els.exportPng.addEventListener('click', exportPng);
 
+// Instructions modal
+els.openInstructions.addEventListener('click', openModal);
+els.closeInstructions.addEventListener('click', closeModal);
+els.modalOverlay.addEventListener('click', (e) => {
+  if (e.target === els.modalOverlay) closeModal();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !els.modalOverlay.hidden) closeModal();
+});
+
+// Ad bar dismiss
+els.adbarClose.addEventListener('click', () => {
+  document.body.classList.add('adbar-dismissed');
+});
+
 // --- Init ---
+initTheme();
 state.cells = new Array(state.cols * state.rows).fill(EMPTY);
 recomputeActive();
 buildShapeButtons();

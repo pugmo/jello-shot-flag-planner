@@ -1,33 +1,36 @@
-# 🎆 Jelly Shot Layout Planner
+# 🍮 Jello Shot Planner
 
-A little browser tool for planning a **jelly shot layout** — paint a grid where each
-cell is one shot, auto-generate a US flag layout, and get a per-color prep list so
-you know exactly how many red / white / blue shots to make.
+A little browser tool for designing a **jello shot layout** for any party — paint a
+grid where each cell is one shot, pick any colors, and get an exact prep + shopping
+list (gelatin boxes and spirit) for what you painted.
 
-Built for making **250 jelly shots into a flag for the 4th of July**.
+It ships with a US flag as the default layout so the page is never blank, but it's a
+**general-purpose planner**: birthdays, team colors, holidays, logos — any occasion.
 
 ## Features
 
 - **Paintable grid** — click or drag to paint cells. Right-click erases.
-- **Loads a US flag by default** — a clean 13-stripe flag with a solid Bright Blue canton (23 × 13).
-- **Resizable grid** — set columns × rows.
 - **Any shape** — rectangle, circle, star, heart, triangle, or diamond. Cells outside the shape turn off and aren't counted.
 - **Full color picker** — add any colors, rename them (e.g. flavor labels), remove any swatch.
-- **Live prep list** — running count of each color and total, with progress toward your target.
-- **Liquor & ingredient calculator** — a strength slider sets how strong each jelly shot is vs. a traditional 1.5 oz shot, then totals the boxes, vodka (in oz / cups / bottles), and water you'll need based on what you've painted. Each color is treated as its own flavor/box.
+- **Resizable grid** — set columns × rows. Clear the grid in one click.
+- **Live prep list** — running count of each color and the total number of shots.
+- **Liquor & shopping list** — a strength slider sets how strong each jello shot is vs. a traditional 1.5 oz shot, then totals the gelatin boxes and spirit (in oz / cups / bottles) for what you've painted. Each color is treated as its own flavor/box.
+- **Instructions modal** — step-by-step recipe with the exact vodka/water split and yield for your current settings.
+- **Four themes** — Light (default), Dark, Sage, Rosé. Follows your OS by default and remembers your pick.
+- **Loads a US flag by default** — a clean 13-stripe flag with a solid Bright Blue canton (23 × 13).
 - **Export PNG** — save a picture of the plan to print or share.
 
 ### Strength model
 
-Baseline is the [Bread Booze Bacon vodka jelly shot recipe](https://breadboozebacon.com/vodka-jello-shots/):
-1 box (3 oz) + 1 cup boiling water + ½ cup cold water + ½ cup vodka → ~10 shots.
-Boiling water is fixed at 1 cup/box; the remaining cup is split between vodka and cold
-water. Standard ≈ 4 jelly shots per regular shot; the strong end (~1 cup vodka, no cold
-water) ≈ 2 per regular shot. Past that there's no water left to set, and the tool warns you.
+Baseline is a standard vodka jello-shot recipe: 1 box (3 oz) + 1 cup boiling water +
+½ cup cold water + ½ cup vodka → ~10 shots. Boiling water is fixed at 1 cup/box; the
+remaining cup is split between vodka and cold water. The strength slider slides that
+split — turn it up and the spirit crowds out the water. Past ~1 cup of vodka per box
+there's no water left to set, and the tool warns you. Swap vodka for any 80-proof spirit.
 
 ## Run it
 
-It's a static site — no build step.
+Static site — no build step.
 
 ```bash
 # from the project folder, any static server works, e.g.:
@@ -35,17 +38,27 @@ npx serve .
 # or just open index.html in a browser
 ```
 
-## Deploy (GitHub Pages)
+Fonts (Plus Jakarta Sans / Space Grotesk) load from Google Fonts over the network and
+fall back to system fonts offline — nothing else is fetched.
 
-Push to GitHub, then in the repo: **Settings → Pages → Build from branch → `main` / root**.
-Your planner will be live at `https://<user>.github.io/jello-shot-flag-planner/`.
+## Deploy (Cloudflare Pages)
+
+The site is plain static files, so it deploys anywhere. The intended target is
+**Cloudflare Pages** connected to this repo:
+
+- **Framework preset:** None · **Build command:** *(blank)* · **Output directory:** `/`
+- Attach your custom domain under the Pages project's **Custom domains** tab.
+
+Every push to `main` redeploys automatically. (Any other static host — GitHub Pages,
+Netlify, plain nginx — works the same way; there's nothing to build.)
 
 ## Tweaking
 
-- Colors live in the `COLORS` array at the top of [`app.js`](app.js).
-- The shot target (250) is the `TARGET` constant in [`app.js`](app.js).
-- Flag math is in `generateFlag()`.
+- Starter colors live in the `DEFAULT_PALETTE` array at the top of [`app.js`](app.js).
+- Theme palettes are CSS variables at the top of [`styles.css`](styles.css) (keyed by `data-theme`); the matching PNG-export colors are in the `THEME_PNG` map in [`app.js`](app.js).
+- The default flag layout is in `generateFlag()`.
+- Recipe constants (`SHOT_OZ`, `CUP_OZ`, box yield) are near the top of [`app.js`](app.js).
 
 ---
 
-🍮🇺🇸 Happy 4th!
+🍮 Plan responsibly. Please drink responsibly too.
