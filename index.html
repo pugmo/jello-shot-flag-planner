@@ -252,6 +252,17 @@
         <span class="slider-ends"><span>3</span><span>12</span></span>
       </label>
 
+      <label class="slider-label">
+        <span class="slider-top">Vibrance <span id="imgVibranceReadout"></span></span>
+        <input id="imgVibrance" type="range" min="0" max="100" step="5" value="30" disabled />
+        <span class="slider-ends"><span>off</span><span>max</span></span>
+      </label>
+
+      <div class="toggle-row">
+        <label class="toggle"><input type="checkbox" id="imgDither" disabled /> Dither <span>smoother gradients, busier look</span></label>
+        <label class="toggle"><input type="checkbox" id="imgDropBg" disabled /> Drop background <span>make a solid backdrop empty</span></label>
+      </div>
+
       <p class="hint" id="imgMeta">Choose a photo to get started.</p>
 
       <div class="modal-actions">

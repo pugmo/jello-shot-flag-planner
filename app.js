@@ -614,6 +614,10 @@ const imgEls = {
   detailReadout: document.getElementById('imgDetailReadout'),
   colors: document.getElementById('imgColors'),
   colorsReadout: document.getElementById('imgColorsReadout'),
+  vibrance: document.getElementById('imgVibrance'),
+  vibranceReadout: document.getElementById('imgVibranceReadout'),
+  dither: document.getElementById('imgDither'),
+  dropBg: document.getElementById('imgDropBg'),
   meta: document.getElementById('imgMeta'),
   apply: document.getElementById('applyImage'),
   cancel: document.getElementById('cancelImage'),
@@ -623,60 +627,150 @@ const imgEls = {
 };
 
 let imgImage = null;      // the loaded HTMLImageElement
-let imgResult = null;     // last computed { cols, rows, palette, cells }
+let imgSrc = null;        // { lin: Float32Array, sw, sh } — linear-light source pixels, cached per image
+let imgCellCache = null;  // { cols, rows, lin: [[r,g,b], …] } — per-cell linear averages, cached per grid size
+let imgResult = null;     // last computed { cols, rows, palette, cells, droppedBg }
 let imgRaf = 0;           // rAF handle to coalesce slider input
 let imgSnapshot = null;   // pre-apply state, for one-level undo
 
-// Average color of each cell: draw the image scaled to cols×rows (the browser
-// box-filters each region) and read it back. Transparency composites over white.
-function sampleGrid(img, cols, rows) {
-  const c = document.createElement('canvas');
-  c.width = cols;
-  c.height = rows;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, cols, rows);
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(img, 0, 0, cols, rows);
-  const d = ctx.getImageData(0, 0, cols, rows).data;
-  const px = [];
-  for (let i = 0; i < cols * rows; i++) {
-    const k = i * 4;
-    px.push([d[k], d[k + 1], d[k + 2]]);
-  }
-  return px;
+// ---- Color space (sRGB ↔ linear ↔ OKLab) --------------------------------
+// We cluster and match in OKLab (perceptually uniform) and average in linear
+// light, so colors and nearest-matches read the way eyes see them.
+function srgbToLinear(c) {
+  c /= 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+function linearToSrgb(x) {
+  x = Math.min(1, Math.max(0, x));
+  const v = x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+  return Math.round(v * 255);
+}
+function rgbLinToOklab(c) {
+  const l = Math.cbrt(0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2]);
+  const m = Math.cbrt(0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2]);
+  const s = Math.cbrt(0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2]);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+function oklabToHex(o) {
+  const l_ = o[0] + 0.3963377774 * o[1] + 0.2158037573 * o[2];
+  const m_ = o[0] - 0.1055613458 * o[1] - 0.0638541728 * o[2];
+  const s_ = o[0] - 0.0894841775 * o[1] - 1.291485548 * o[2];
+  const l = l_ * l_ * l_;
+  const m = m_ * m_ * m_;
+  const s = s_ * s_ * s_;
+  const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const b = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
+  const h = (v) => linearToSrgb(v).toString(16).padStart(2, '0');
+  return `#${h(r)}${h(g)}${h(b)}`;
 }
 
-// Median-cut quantization → up to n representative colors.
-function medianCut(pixels, n) {
-  if (!pixels.length) return [[0, 0, 0]];
-  let buckets = [pixels];
+// ---- Sampling (gamma-correct) --------------------------------------------
+// Decode the image to linear light once (alpha composited over white), cached
+// per image; then average source pixels per grid cell in linear space.
+function buildImageSource(img) {
+  const cap = 320;
+  const scale = Math.min(1, cap / Math.max(img.naturalWidth, img.naturalHeight));
+  const sw = Math.max(1, Math.round(img.naturalWidth * scale));
+  const sh = Math.max(1, Math.round(img.naturalHeight * scale));
+  const cv = document.createElement('canvas');
+  cv.width = sw;
+  cv.height = sh;
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(img, 0, 0, sw, sh);
+  const d = ctx.getImageData(0, 0, sw, sh).data;
+  const lin = new Float32Array(sw * sh * 3);
+  for (let i = 0; i < sw * sh; i++) {
+    const k = i * 4;
+    const a = d[k + 3] / 255;
+    lin[i * 3] = srgbToLinear(d[k]) * a + (1 - a);
+    lin[i * 3 + 1] = srgbToLinear(d[k + 1]) * a + (1 - a);
+    lin[i * 3 + 2] = srgbToLinear(d[k + 2]) * a + (1 - a);
+  }
+  return { lin, sw, sh };
+}
+function sampleCellsLinear(src, cols, rows) {
+  const { lin, sw, sh } = src;
+  const cells = new Array(cols * rows);
+  for (let r = 0; r < rows; r++) {
+    const y0 = Math.floor((r * sh) / rows);
+    const y1 = Math.max(y0 + 1, Math.floor(((r + 1) * sh) / rows));
+    for (let c = 0; c < cols; c++) {
+      const x0 = Math.floor((c * sw) / cols);
+      const x1 = Math.max(x0 + 1, Math.floor(((c + 1) * sw) / cols));
+      let R = 0;
+      let G = 0;
+      let B = 0;
+      let n = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const k = (y * sw + x) * 3;
+          R += lin[k];
+          G += lin[k + 1];
+          B += lin[k + 2];
+          n++;
+        }
+      }
+      cells[r * cols + c] = [R / n, G / n, B / n];
+    }
+  }
+  return cells;
+}
+
+// ---- Vibrance / auto-contrast (in OKLab) ---------------------------------
+// Stretch lightness to the 2–98th percentile and boost chroma (muted colors
+// more than already-saturated ones). amount 0..1; 0 leaves the image untouched.
+function applyPunch(lab, amount) {
+  if (amount <= 0) return;
+  const Ls = lab.map((v) => v[0]).sort((a, b) => a - b);
+  const lo = Ls[Math.floor(Ls.length * 0.02)];
+  const hi = Ls[Math.floor(Ls.length * 0.98)];
+  const range = Math.max(1e-3, hi - lo);
+  for (const v of lab) {
+    const stretched = clamp((v[0] - lo) / range, 0, 1);
+    v[0] += (stretched - v[0]) * amount;
+    const chroma = Math.hypot(v[1], v[2]);
+    const rolloff = 1 - Math.min(1, chroma * 3.2);
+    const f = 1 + amount * 0.9 * rolloff;
+    v[1] *= f;
+    v[2] *= f;
+  }
+}
+
+// ---- Quantization (median-cut seed → k-means → merge near-dupes) ----------
+function medianCutLab(points, n) {
+  if (!points.length) return [[0, 0, 0]];
+  let buckets = [points];
   while (buckets.length < n) {
-    let bestIdx = -1;
-    let bestRange = -1;
-    let bestChan = 0;
+    let bi = -1;
+    let br = -1;
+    let bc = 0;
     buckets.forEach((b, idx) => {
       if (b.length < 2) return;
-      const r = bucketRanges(b);
-      const chan = r.indexOf(Math.max(r[0], r[1], r[2]));
-      if (r[chan] > bestRange) {
-        bestRange = r[chan];
-        bestIdx = idx;
-        bestChan = chan;
+      const r = vecRanges(b);
+      const ch = r.indexOf(Math.max(r[0], r[1], r[2]));
+      if (r[ch] > br) {
+        br = r[ch];
+        bi = idx;
+        bc = ch;
       }
     });
-    if (bestIdx < 0) break; // nothing left to split
-    const b = buckets[bestIdx];
-    b.sort((p, q) => p[bestChan] - q[bestChan]);
+    if (bi < 0) break;
+    const b = buckets[bi];
+    b.sort((p, q) => p[bc] - q[bc]);
     const mid = b.length >> 1;
-    buckets.splice(bestIdx, 1, b.slice(0, mid), b.slice(mid));
+    buckets.splice(bi, 1, b.slice(0, mid), b.slice(mid));
   }
-  return buckets.map(avgColor);
+  return buckets.map(vecMean);
 }
-
-function bucketRanges(b) {
-  const lo = [255, 255, 255];
-  const hi = [0, 0, 0];
+function vecRanges(b) {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
   for (const p of b) {
     for (let c = 0; c < 3; c++) {
       if (p[c] < lo[c]) lo[c] = p[c];
@@ -685,8 +779,7 @@ function bucketRanges(b) {
   }
   return [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
 }
-
-function avgColor(b) {
+function vecMean(b) {
   const s = [0, 0, 0];
   for (const p of b) {
     s[0] += p[0];
@@ -694,28 +787,111 @@ function avgColor(b) {
     s[2] += p[2];
   }
   const n = b.length || 1;
-  return [Math.round(s[0] / n), Math.round(s[1] / n), Math.round(s[2] / n)];
+  return [s[0] / n, s[1] / n, s[2] / n];
 }
-
-function nearestRep(color, reps) {
+function nearestVec(p, arr) {
   let best = 0;
-  let bestD = Infinity;
-  for (let i = 0; i < reps.length; i++) {
-    const dr = color[0] - reps[i][0];
-    const dg = color[1] - reps[i][1];
-    const db = color[2] - reps[i][2];
-    const d = dr * dr + dg * dg + db * db;
-    if (d < bestD) {
-      bestD = d;
+  let bd = Infinity;
+  for (let i = 0; i < arr.length; i++) {
+    const dx = p[0] - arr[i][0];
+    const dy = p[1] - arr[i][1];
+    const dz = p[2] - arr[i][2];
+    const d = dx * dx + dy * dy + dz * dz;
+    if (d < bd) {
+      bd = d;
       best = i;
     }
   }
   return best;
 }
+function kmeans(points, seed, iters) {
+  let cent = seed.map((r) => r.slice());
+  for (let it = 0; it < iters; it++) {
+    const sums = cent.map(() => [0, 0, 0, 0]);
+    for (const p of points) {
+      const k = nearestVec(p, cent);
+      sums[k][0] += p[0];
+      sums[k][1] += p[1];
+      sums[k][2] += p[2];
+      sums[k][3]++;
+    }
+    let moved = false;
+    for (let k = 0; k < cent.length; k++) {
+      if (sums[k][3] > 0) {
+        const nx = [sums[k][0] / sums[k][3], sums[k][1] / sums[k][3], sums[k][2] / sums[k][3]];
+        if (Math.abs(nx[0] - cent[k][0]) + Math.abs(nx[1] - cent[k][1]) + Math.abs(nx[2] - cent[k][2]) > 1e-4) moved = true;
+        cent[k] = nx;
+      }
+    }
+    if (!moved) break;
+  }
+  return cent;
+}
+function mergeReps(reps, thr) {
+  const kept = [];
+  for (const r of reps) {
+    if (kept.every((k) => Math.hypot(k[0] - r[0], k[1] - r[1], k[2] - r[2]) > thr)) kept.push(r);
+  }
+  return kept;
+}
 
-function rgbToHex([r, g, b]) {
-  const h = (v) => v.toString(16).padStart(2, '0');
-  return `#${h(r)}${h(g)}${h(b)}`;
+// ---- Assignment (nearest, or Floyd–Steinberg dither over the grid) --------
+function assignNearest(lab, reps) {
+  return lab.map((p) => nearestVec(p, reps));
+}
+function assignDither(lab, reps, cols, rows) {
+  const work = lab.map((v) => v.slice());
+  const idx = new Array(lab.length);
+  const push = (cc, rr, e, w) => {
+    if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) return;
+    const j = rr * cols + cc;
+    work[j][0] += e[0] * w;
+    work[j][1] += e[1] * w;
+    work[j][2] += e[2] * w;
+  };
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      const p = work[i];
+      const k = nearestVec(p, reps);
+      idx[i] = k;
+      const e = [p[0] - reps[k][0], p[1] - reps[k][1], p[2] - reps[k][2]];
+      push(c + 1, r, e, 7 / 16);
+      push(c - 1, r + 1, e, 3 / 16);
+      push(c, r + 1, e, 5 / 16);
+      push(c + 1, r + 1, e, 1 / 16);
+    }
+  }
+  return idx;
+}
+
+// Background = the rep that dominates the border, if it covers ≥ half of it.
+function detectBgRep(idx, cols, rows) {
+  const counts = new Map();
+  let total = 0;
+  const mark = (i) => {
+    counts.set(idx[i], (counts.get(idx[i]) || 0) + 1);
+    total++;
+  };
+  for (let c = 0; c < cols; c++) {
+    mark(c);
+    mark((rows - 1) * cols + c);
+  }
+  for (let r = 1; r < rows - 1; r++) {
+    mark(r * cols);
+    mark(r * cols + cols - 1);
+  }
+  let bg = -1;
+  let bc = -1;
+  counts.forEach((n, k) => {
+    if (n > bc) {
+      bc = n;
+      bg = k;
+    }
+  });
+  // Only treat it as background if one color clearly dominates the border, so a
+  // busy edge doesn't get mistaken for a solid backdrop.
+  return total > 0 && bc / total >= 0.7 ? bg : -1;
 }
 
 // Grid dimensions from the Detail slider, keeping the photo's aspect ratio and
@@ -735,20 +911,40 @@ function imageGridDims() {
   return { cols: clamp(cols, 1, 60), rows: clamp(rows, 1, 40) };
 }
 
-// Recompute the quantized result from the current sliders + image.
+// Recompute the quantized result from the current controls + image.
 function computeImageResult() {
   const { cols, rows } = imageGridDims();
   const nColors = clamp(parseInt(imgEls.colors.value, 10) || 6, 3, 12);
-  const px = sampleGrid(imgImage, cols, rows);
-  const reps = medianCut(px.slice(), nColors);
+  const amount = clamp(parseInt(imgEls.vibrance.value, 10) || 0, 0, 100) / 100;
+  const dither = imgEls.dither.checked;
+  const dropBg = imgEls.dropBg.checked;
 
-  // Paint each cell its nearest representative, then build the palette from the
-  // colors actually used (in first-appearance order) so there are no empty flavors.
+  // Per-cell linear averages, cached until the grid size changes.
+  if (!imgCellCache || imgCellCache.cols !== cols || imgCellCache.rows !== rows) {
+    imgCellCache = { cols, rows, lin: sampleCellsLinear(imgSrc, cols, rows) };
+  }
+  const lab = imgCellCache.lin.map(rgbLinToOklab);
+  applyPunch(lab, amount);
+
+  let reps = medianCutLab(lab.map((v) => v.slice()), nColors);
+  reps = kmeans(lab, reps, 6);
+  reps = mergeReps(reps, 0.05);
+
+  const idx = dither ? assignDither(lab, reps, cols, rows) : assignNearest(lab, reps);
+  const bgRep = dropBg ? detectBgRep(idx, cols, rows) : -1;
+
+  // Build the palette from colors actually used (first-appearance order) so the
+  // shopping list never lists an empty flavor. Background cells become empty.
+  const repHex = reps.map(oklabToHex);
   const cells = new Array(cols * rows);
   const order = [];
   const nameByHex = new Map();
-  for (let i = 0; i < px.length; i++) {
-    const hex = rgbToHex(reps[nearestRep(px[i], reps)]);
+  for (let i = 0; i < idx.length; i++) {
+    if (idx[i] === bgRep) {
+      cells[i] = null;
+      continue;
+    }
+    const hex = repHex[idx[i]];
     cells[i] = hex;
     if (!nameByHex.has(hex)) {
       nameByHex.set(hex, `Photo ${order.length + 1}`);
@@ -756,7 +952,7 @@ function computeImageResult() {
     }
   }
   const palette = order.map((hex) => ({ hex, name: nameByHex.get(hex) }));
-  return { cols, rows, palette, cells };
+  return { cols, rows, palette, cells, droppedBg: bgRep >= 0 };
 }
 
 function drawImagePreview(result) {
@@ -772,6 +968,7 @@ function drawImagePreview(result) {
   ctx.fillRect(0, 0, w, h);
   const rad = (cell / 2) * 0.86;
   for (let i = 0; i < result.cells.length; i++) {
+    if (!result.cells[i]) continue; // empty (dropped background) cell
     const col = i % result.cols;
     const row = Math.floor(i / result.cols);
     ctx.fillStyle = result.cells[i];
@@ -788,8 +985,11 @@ function refreshImagePreview() {
   drawImagePreview(imgResult);
   imgEls.detailReadout.textContent = `${imgResult.cols}×${imgResult.rows}`;
   imgEls.colorsReadout.textContent = imgEls.colors.value;
+  imgEls.vibranceReadout.textContent = `${imgEls.vibrance.value}%`;
+  const flavors = imgResult.palette.length;
   imgEls.meta.textContent =
-    `${imgResult.cols} × ${imgResult.rows} cells · ${imgResult.palette.length} flavor${imgResult.palette.length === 1 ? '' : 's'}`;
+    `${imgResult.cols} × ${imgResult.rows} cells · ${flavors} flavor${flavors === 1 ? '' : 's'}` +
+    (imgResult.droppedBg ? ' · background dropped' : '');
 }
 
 function scheduleImagePreview() {
@@ -804,10 +1004,11 @@ function loadImageFile(file) {
   img.onload = () => {
     URL.revokeObjectURL(url);
     imgImage = img;
-    imgEls.detail.disabled = false;
-    imgEls.colors.disabled = false;
-    imgEls.apply.disabled = false;
-    imgEls.dropText.textContent = `${file.name} — looks good? Tweak the sliders below.`;
+    imgSrc = buildImageSource(img);
+    imgCellCache = null;
+    [imgEls.detail, imgEls.colors, imgEls.vibrance, imgEls.dither, imgEls.dropBg, imgEls.apply]
+      .forEach((el) => { el.disabled = false; });
+    imgEls.dropText.textContent = `${file.name} — tweak the controls below.`;
     refreshImagePreview();
   };
   img.onerror = () => {
@@ -947,6 +1148,9 @@ window.addEventListener('keydown', (e) => {
 imgEls.file.addEventListener('change', (e) => loadImageFile(e.target.files[0]));
 imgEls.detail.addEventListener('input', scheduleImagePreview);
 imgEls.colors.addEventListener('input', scheduleImagePreview);
+imgEls.vibrance.addEventListener('input', scheduleImagePreview);
+imgEls.dither.addEventListener('change', scheduleImagePreview);
+imgEls.dropBg.addEventListener('change', scheduleImagePreview);
 imgEls.apply.addEventListener('click', applyImageToGrid);
 imgEls.undoPhoto.addEventListener('click', undoImageToGrid);
 ['dragover', 'dragleave', 'drop'].forEach((type) => {

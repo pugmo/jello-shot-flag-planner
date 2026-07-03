@@ -688,3 +688,24 @@ body.adbar-dismissed .adbar { display: none; }
   margin-top: 16px;
 }
 .modal-actions .btn { margin-top: 0; }
+
+.toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 4px 0 2px;
+}
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 700 0.82rem/1.25 var(--font-body);
+  color: var(--text);
+  cursor: pointer;
+}
+.toggle input { accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+.toggle span {
+  display: block;
+  color: var(--muted);
+  font: 500 0.72rem/1.2 var(--font-body);
+}
