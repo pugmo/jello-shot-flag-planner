@@ -289,3 +289,49 @@ test('Invalid, superseded or canceled decodes cannot apply a stale photo', { ski
   assert.equal(photo.result(), null);
   assert.equal(activeURLs.size, 0);
 });
+
+test('Held-out conversions preserve masks and improve on the original in each size range', {
+  skip: !!ref && ref !== 'ffc6d67',
+}, () => {
+  const { cases, grade, measure, render } = require('../bench/grade.cjs');
+  const { scenes } = require('../bench/scenes.cjs');
+  const images = scenes('test');
+  // Anchor the baseline against ffc6d67 even as shared code evolves.
+  const expected = { low: 0.11030, mid: 0.09878, high: 0.08925 };
+  for (const [band, baseline] of Object.entries(expected)) {
+    const inputs = cases(band, 'test');
+    assert.equal(grade(inputs[0], inputs[0].target).loss, 0);
+    const old = measure(inputs, 'classic'), tuned = measure(inputs, 'auto');
+    assert.ok(Math.abs(old.mean.loss - baseline) < 0.0001, 'Baseline changed in ' + band);
+    assert.ok(tuned.mean.loss < 0.8 * old.mean.loss, 'Photo quality regressed in ' + band);
+    assert.ok(tuned.mean.color < old.mean.color && tuned.mean.structure < old.mean.structure);
+    for (const image of images) {
+      photo.image({ naturalWidth: image.width, naturalHeight: image.height, rgba: image.rgba });
+      for (const input of inputs.filter(c => c.name === image.name)) {
+        const { cols, rows, nColors, amount, dither, gelatin } = input;
+        const result = photo.run(Math.max(cols, rows), nColors, 100 * amount, false, dither, gelatin);
+        // PHOTO_REF=ffc6d67 also checks that the offline reference really
+        // produces the original revision's dots, including recipe colors.
+        assert.deepEqual(result.cells, render(input, ref ? 'classic' : 'auto'));
+        assert.equal(result.shots, input.target.filter(Boolean).length);
+      }
+    }
+  }
+});
+
+test('A crop or mask change invalidates fine samples across grid-size boundaries', { skip: !!ref }, () => {
+  const image = (x, y) => x < 5 || x >= 175 || y < 5 || y >= 115 ? '#ffffff'
+    : x < 90 ? '#1f6fe0' : '#b22234';
+  fixture(180, 120, image);
+  for (const detail of [16, 17, 32, 33]) {
+    const full = photo.run(detail, 6, 30);
+    const cut = photo.run(detail, 6, 30, true);
+    assert.ok(cut.shots < full.shots);
+    photo.zoom(2, 0, 0.5);
+    assert.deepEqual(new Set(photo.run(detail, 6, 30, true).cells.filter(Boolean)), new Set(['#1f6fe0']));
+    photo.zoom(2, 1, 0.5);
+    assert.deepEqual(new Set(photo.run(detail, 6, 30, true).cells.filter(Boolean)), new Set(['#b22234']));
+    photo.zoom(1, 0.5, 0.5);
+    assert.deepEqual(photo.run(detail, 6, 30), full);
+  }
+});

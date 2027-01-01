@@ -10,6 +10,8 @@
 4. Apply the preview. Use **Undo photo** to return to the previous layout. Pick a swatch to paint. Drag to draw, right-drag to erase or use the eraser on a phone. In zoom mode, swipe to pan and tap to paint. The arrow keys move the grid cursor. Space paints and Delete erases.
 5. Edit a swatch to change every matching dot. Selecting an existing color combines those batches. Try a shape or an example, or undo and redo edits. Export a PNG or use **View recipe** to print the layout and directions.
 
+The converter adjusts to the longest side of the tray. Up to 16 dots, it gives small details near the center of a shot extra weight. At 17–32 dots it uses a gentler version of that filter. Larger trays use four samples per shot to keep previews responsive. Try more **Vibrance** for a bolder design.
+
 ## Recipe math
 
 Each color uses a whole number of 3 oz boxes of flavored gelatin. At 10 shots per box, a design with 25 red and 25 blue dots needs 3 boxes of each, with enough mix for about 10 extra servings. Change **Shots per 3 oz box** to match the actual yield of a test batch.
@@ -30,6 +32,7 @@ node --test tests/*.test.*
 ```
 
 - `tests/photo.test.cjs` measures color error in OKLab, feature contrast, transparent and masked outlines, shot limits, stale image handling, and all 66 two-color combinations. Set `PHOTO_REF=7289f4d` to measure the original converter where applicable.
+- Run `node bench/compare.cjs` to compare the photo algorithms, or `node bench/preview.cjs` to build an offline before-and-after viewer. The [research, grading method and hill climbs](docs/pixel-art/README.md) describe how to reproduce the results and tune the profiles.
 - `tests/editor.test.mjs` checks every shape and grid size plus editing, touch, keyboard, draw frequency and export. `tests/workflow.test.mjs` exercises import through printing and the separate submission form with network requests intercepted.
 - `tests/recipes.test.cjs` checks batch arithmetic and color suggestions. `tests/seo.test.mjs` checks crawlability, HTML, links, metadata, images and structured data. It cannot predict Google rankings.
 - `tests/services.test.mjs` uses the real schema with a mock sender and follows the email links on a phone-sized browser. The gallery storage, UI and review page tests cover expiry, decisions, public visibility and navigation. No test calls a live mail API.

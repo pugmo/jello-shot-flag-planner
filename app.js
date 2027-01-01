@@ -1118,6 +1118,59 @@ function mergeReps(reps, thr) {
   return kept;
 }
 
+// Alternative to farthest-first. Split the cluster with the largest total
+// squared error, using its farthest pair of approximate endpoints as seeds.
+function splitPalette(points, count) {
+  function cluster(group) {
+    const mean = [0, 0, 0];
+    for (const p of group) for (let c = 0; c < 3; c++) mean[c] += p[c] / group.length;
+    const loss = group.reduce((s, p) => s + colorError(p, mean), 0);
+    return { group, mean, loss };
+  }
+  function farthest(group, target) {
+    let best = group[0], distance = -1;
+    for (const p of group) {
+      const d = colorError(p, target);
+      if (d > distance) { distance = d; best = p; }
+    }
+    return best;
+  }
+  const parts = [cluster(points)];
+  while (parts.length < count) {
+    const worst = parts.reduce((a, b) => a.loss > b.loss ? a : b);
+    if (worst.loss < 1e-10) break;
+    const { group, mean } = worst;
+    const a = farthest(group, mean), b = farthest(group, a);
+    const pair = kmeans(group, [a, b], 4);
+    const halves = [[], []];
+    for (const p of group) halves[nearestVec(p, pair)].push(p);
+    parts.splice(parts.indexOf(worst), 1, ...halves.map(cluster));
+  }
+  return parts.map(part => part.mean);
+}
+
+function bestPalette(points, nColors, accent = 1) {
+  function fit(seed) {
+    const centroids = kmeans(points, seed, 10);
+    const distinct = mergeReps(centroids, 0.035);
+    return distinct.length < centroids.length ? kmeans(points, distinct, 4) : centroids;
+  }
+  function score(reps) {
+    let total = 0, worst = 0;
+    for (const p of points) {
+      const error = colorError(p, reps[nearestVec(p, reps)]);
+      total += error;
+      worst = Math.max(worst, error);
+    }
+    return total + accent * worst;
+  }
+  const first = fit(seedColors(points, nColors));
+  // Don't require an extra batch for indistinguishable shades.
+  if (first.length < nColors) return first;
+  const second = fit(splitPalette(points, nColors));
+  return score(first) <= score(second) ? first : second;
+}
+
 // ---- Assignment (nearest, or Floyd–Steinberg dither over the grid) --------
 function assignDither(lab, reps, cols, rows) {
   const work = lab.map(v => v && v.slice());
@@ -1145,6 +1198,137 @@ function assignDither(lab, reps, cols, rows) {
     }
   }
   return idx;
+}
+
+// ---- Resolution-dependent sampling and assignment -----------------------
+// Profiles from the offline search in bench/climb.cjs. The planner only
+// evaluates the selected profile, even while dragging the grid-size slider.
+const smallTray = { detail: 0.218, center: 0.3181, mix: 1, punch: 0, sharpen: 0, smooth: 0.7065, diffuse: 0.85 };
+const mediumTray = { detail: 0.15, center: 0.125, mix: 1, punch: 0, sharpen: 0, smooth: 0.1772, diffuse: 0.85 };
+const largeTray = { subcell: 1, punch: 0, sharpen: 0.1739, smooth: 0.7065, diffuse: 0.85 };
+
+function photoProfile(cols, rows) {
+  const edge = Math.max(cols, rows);
+  return edge <= 16 ? smallTray : edge <= 32 ? mediumTray : largeTray;
+}
+
+// Binomial blur, renormalized at the image boundary and around holes.
+function detailGuide(lab, x, y, cols, rows) {
+  const sum = [0, 0, 0];
+  let weight = 0;
+  for (let r = Math.max(0, y - 1); r <= Math.min(rows - 1, y + 1); r++) {
+    for (let c = Math.max(0, x - 1); c <= Math.min(cols - 1, x + 1); c++) {
+      const p = lab[r * cols + c];
+      if (!p) continue;
+      const w = (r === y ? 2 : 1) * (c === x ? 2 : 1);
+      weight += w;
+      for (let k = 0; k < 3; k++) sum[k] += w * p[k];
+    }
+  }
+  return sum.map(v => v / weight);
+}
+
+function recoverDetails({ lab, cols, rows, scale, sample }, { detail, center, mix }) {
+  if (scale > 1 && mix) {
+    const fine = sample(4);
+    // Keep the guide fixed during this pass, independent of traversal order.
+    const guides = lab.map((p, i) => p && detailGuide(lab, i % cols, Math.floor(i / cols), cols, rows));
+    for (let i = 0; i < lab.length; i++) {
+      const guide = guides[i];
+      if (!guide) continue;
+      const sum = [0, 0, 0];
+      let total = 0;
+      const start = Math.floor(i / cols) * cols * 16 + (i % cols) * 4;
+      // Adapt Weber et al.'s detail-preserving downscaler to a bounded
+      // 4 × 4 sample. A noise floor limits the effect of very small changes.
+      for (let y = 0; y < 4; y++) {
+        for (let x = 0; x < 4; x++) {
+          const p = fine[start + y * cols * 4 + x];
+          if (!p) continue;
+          const radius = ((x - 1.5) ** 2 + (y - 1.5) ** 2 - 0.5) / 4;
+          const w = (1 - center * radius) * (0.03 ** 2 + colorError(p, guide)) ** (detail / 2);
+          for (let c = 0; c < 3; c++) sum[c] += w * p[c];
+          total += w;
+        }
+      }
+      if (total) {
+        const blend = mix * Math.min(1, scale - 1);
+        for (let c = 0; c < 3; c++) lab[i][c] += blend * (sum[c] / total - lab[i][c]);
+      }
+    }
+  }
+}
+
+function sampleLargeTray({ lab, cols, scale, sample }, { subcell }) {
+  // A linear-light average favors bright areas. Mixing in the mean of
+  // four perceptual samples can bring back thin dark details.
+  if (scale >= 2 && subcell) {
+    const fine = sample(2);
+    for (let i = 0; i < lab.length; i++) {
+      const p = lab[i];
+      if (!p) continue;
+      const j = 4 * cols * Math.floor(i / cols) + 2 * (i % cols);
+      const a = fine[j], b = fine[j + 1], c = fine[j + 2 * cols], d = fine[j + 2 * cols + 1];
+      if (!a || !b || !c || !d) continue;
+      for (let k = 0; k < 3; k++) {
+        p[k] += subcell * ((a[k] + b[k] + c[k] + d[k]) * 0.25 - p[k]);
+      }
+    }
+  }
+}
+
+// Positive strength encourages similar errors on either side of an edge.
+// Negative strength refines the dither by canceling nearby errors. The
+// latter kernel is the normalized autocorrelation of a [1, 2, 1] blur.
+function refineAssignment(lab, reps, idx, cols, rows, strength) {
+  if (!strength || reps.length < 2) return;
+  const dither = strength < 0;
+  const kernel = [1, 2 / 3, 1 / 6];
+  const radius = dither ? 2 : 1;
+  const target = [0, 0, 0];
+  for (let pass = 0; pass < 2; pass++) {
+    let changed = false;
+    for (let t = 0; t < lab.length; t++) {
+      const i = pass % 2 ? lab.length - 1 - t : t;
+      const p = lab[i];
+      if (!p) continue;
+      let weight = 1;
+      target.fill(0);
+      const x = i % cols, y = Math.floor(i / cols);
+      for (let dy = Math.max(-y, -radius); dy <= Math.min(rows - 1 - y, radius); dy++) {
+        for (let dx = Math.max(-x, -radius); dx <= Math.min(cols - 1 - x, radius); dx++) {
+          const j = i + dx + dy * cols, q = lab[j];
+          if (j === i || !q || (!dither && dx && dy)) continue;
+          const spatial = dither ? kernel[Math.abs(dx)] * kernel[Math.abs(dy)] : 1;
+          const w = strength * spatial / (1 + colorError(p, q) / 0.01);
+          if (!dither) weight += w;
+          const r = reps[idx[j]];
+          for (let k = 0; k < 3; k++) target[k] += w * (r[k] - q[k]);
+        }
+      }
+      for (let k = 0; k < 3; k++) target[k] = p[k] + target[k] / weight;
+      const best = nearestVec(target, reps);
+      if (best !== idx[i]) { idx[i] = best; changed = true; }
+    }
+    if (!changed) break;
+  }
+}
+
+function convertPhoto(input, params = photoProfile(input.cols, input.rows)) {
+  const { lab, cols, rows, amount, nColors, gelatin, dither } = input;
+  if (params.subcell !== undefined) sampleLargeTray(input, params);
+  else recoverDetails(input, params);
+
+  const points = lab.filter(Boolean);
+  sharpenPhoto(lab, cols, rows, amount * params.sharpen);
+  // The tuned quadratic response is gentler at 30% and still reaches
+  // full contrast at 100%. A linear component is available to the search.
+  applyPunch(points, amount * (params.punch + (1 - params.punch) * amount));
+  const reps = gelatin ? gelatinColors(points, nColors) : bestPalette(points, nColors);
+  const idx = dither ? assignDither(lab, reps, cols, rows)
+    : lab.map(p => p ? nearestVec(p, reps) : -1);
+  refineAssignment(lab, reps, idx, cols, rows, dither ? -params.diffuse : params.smooth);
+  return { reps, idx };
 }
 
 // ---- Fitting and palette -------------------------------------------------
@@ -1186,7 +1370,18 @@ function samplePhoto(detail) {
   if (imgCellCache?.key !== key) {
     const lin = sampleCellsLinear(imgSrc, areas, cols, rows, zoom);
     const shots = lin.filter(Boolean).length;
-    imgCellCache = { key, cols, rows, lin, shots, droppedBg: areas !== imgSrc.full };
+    // Only sample subcells if this resolution's method needs them. Keep the
+    // extra work out of the shot-limit search and reuse it on palette edits.
+    const source = imgSrc, fine = new Map();
+    const sample = factor => {
+      if (!fine.has(factor)) {
+        const sub = sampleCellsLinear(source, areas, cols * factor, rows * factor, zoom);
+        fine.set(factor, sub.map(v => v && rgbLinToOklab(v)));
+      }
+      return fine.get(factor);
+    };
+    const scale = Math.max(imgSrc.sw / cols, imgSrc.sh / rows) / zoom;
+    imgCellCache = { key, cols, rows, lin, shots, droppedBg: areas !== imgSrc.full, sample, scale };
   }
   return imgCellCache;
 }
@@ -1219,26 +1414,15 @@ function fitPhotoToBudget() {
 }
 
 function computeImageResult() {
-  const { cols, rows, lin, shots, droppedBg } = samplePhoto();
+  const { cols, rows, lin, shots, droppedBg, sample, scale } = samplePhoto();
   const nColors = clamp(Number(imgEls.colors.value), 2, 12);
   const amount = clamp(Number(imgEls.vibrance.value), 0, 100) / 100;
   const lab = lin.map(v => v && rgbLinToOklab(v));
-  const points = lab.filter(Boolean);
-  if (!points.length) return { cols, rows, cells: lin.slice(), palette: [], shots, droppedBg };
-  sharpenPhoto(lab, cols, rows, amount);
-  applyPunch(points, amount);
-
-  let reps;
-  if (imgEls.gelatin.checked) {
-    reps = gelatinColors(points, nColors);
-  } else {
-    reps = kmeans(points, seedColors(points, nColors), 8);
-    const distinct = mergeReps(reps, 0.045);
-    if (distinct.length < reps.length) reps = kmeans(points, distinct, 3);
-  }
-  const idx = imgEls.dither.checked
-    ? assignDither(lab, reps, cols, rows)
-    : lab.map(p => p ? nearestVec(p, reps) : -1);
+  if (!shots) return { cols, rows, cells: lin.slice(), palette: [], shots, droppedBg };
+  const { reps, idx } = convertPhoto({
+    lab, cols, rows, amount, nColors, sample, scale,
+    gelatin: imgEls.gelatin.checked, dither: imgEls.dither.checked,
+  });
   const repHex = reps.map(oklabToHex);
   const cells = idx.map(i => i < 0 ? null : repHex[i]);
   const names = new Map();
