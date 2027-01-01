@@ -9,3 +9,9 @@ Thumbs.db
 
 # build output
 dist/
+
+# Local Pages bindings, test output and credentials
+.dev.vars*
+.env*
+.wrangler/
+.qa/

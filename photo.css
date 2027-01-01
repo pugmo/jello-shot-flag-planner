@@ -1,0 +1,125 @@
+/* Local photo editor. Hide the adjustment controls until an image decodes. */
+#imageOverlay { padding: min(3vw, 20px); }
+.modal-image {
+  --inset: clamp(14px, 3vw, 24px);
+  max-width: 460px;
+  max-height: 92vh;
+  max-height: 94dvh;
+  padding: var(--inset);
+  overscroll-behavior: contain;
+}
+.modal-image .modal-head { align-items: center; margin-bottom: 14px; }
+.modal-image h2 { font-size: clamp(1.1rem, 4vw, 1.4rem); }
+.modal-image .dropzone {
+  gap: 10px;
+  min-height: 134px;
+  flex-direction: column;
+  background: var(--panel-2);
+  border-color: var(--muted);
+  color: var(--text);
+  font-weight: 750;
+}
+.modal-image .dropzone:is(:hover, :focus-within, .dragover) {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.modal-image .dropzone svg { color: var(--accent); flex-shrink: 0; }
+.photo-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.photo-source .dropzone { flex: 2 1 9rem; margin: 0; }
+#comparePhoto { flex: 1 1 6rem; margin: 0; font-size: .85rem; line-height: 1.25; }
+#imgMessage {
+  margin: 0 0 12px;
+  font: 500 0.85rem/1.5 var(--font-body);
+  text-align: center;
+}
+#imgMessage:empty { display: none; }
+.modal-image:has(#imageEditor:not([hidden])) { max-width: 800px; }
+.modal-image:has(#imageEditor:not([hidden])) .dropzone {
+  flex-direction: row;
+  padding: 7px;
+  min-height: 42px;
+}
+.modal-image:has(#imageEditor:not([hidden])) .dropzone svg { width: 21px; }
+#imageEditor:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(260px, 1fr);
+  align-items: center;
+  gap: var(--inset);
+}
+.photo-preview { background: var(--panel); text-align: center; }
+.photo-preview .image-preview-wrap {
+  min-height: 0;
+  height: clamp(190px, 37vh, 340px);
+  margin: 0;
+}
+.photo-preview .image-preview { max-height: 100%; border-radius: 0; }
+.image-preview.pannable { cursor: grab; touch-action: none; }
+.image-preview.pannable:active { cursor: grabbing; }
+.image-preview.pannable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+#imgPalette { display: flex; gap: 4px; justify-content: center; margin: 10px auto 6px; }
+#imgPalette span { width: clamp(13px, 4vw, 20px); aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--border); }
+#imgMeta { margin: 0; font: 750 0.88rem/1.4 var(--font-body); font-variant-numeric: tabular-nums; }
+.photo-budget,
+.photo-adjust .slider-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 700 0.86rem/1.3 var(--font-body);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.photo-budget { margin-bottom: 10px; }
+#imgBudget {
+  width: 6em;
+  background: var(--panel-2);
+  color: var(--text);
+  font: 700 1rem var(--font-body);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 10px;
+}
+.photo-adjust .slider-label { gap: 0; }
+.photo-adjust input[type='range'] { margin: 0; height: 28px; }
+.photo-adjust .toggle-row { display: grid; gap: 0; }
+.photo-adjust .toggle { min-height: 34px; }
+.photo-adjust .toggle input { width: 18px; height: 18px; margin: 0; }
+.modal-image .modal-actions { justify-content: end; }
+.modal-image .modal-actions .btn { width: auto; min-height: 44px; padding-inline: 18px; }
+.modal-image .btn:disabled { cursor: default; opacity: 0.5; }
+
+@media (max-width: 650px) {
+  #imageEditor:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .photo-preview .image-preview-wrap { height: clamp(140px, 26vh, 270px); }
+  .modal-image .modal-actions .btn { flex: 1; padding-inline: 6px; }
+}
+@media (max-width: 650px) and (min-height: 620px) {
+  .photo-preview {
+    position: sticky;
+    top: calc(-1 * var(--inset));
+    z-index: 1;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-image .modal-actions {
+    position: sticky;
+    bottom: calc(-1 * var(--inset));
+    z-index: 2;
+    margin-inline: calc(-1 * var(--inset));
+    padding: 10px var(--inset);
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 var(--inset) 0 var(--panel);
+  }
+  .modal-image { scroll-padding: min(55vh, 400px) 0 max(68px, 4rem); }
+}

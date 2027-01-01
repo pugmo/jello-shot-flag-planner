@@ -1,0 +1,68 @@
+/* The recipe and layout guide work even if JavaScript is unavailable. */
+body > noscript:has(a) {
+  display: block;
+  max-width: 720px;
+  padding: 16px;
+  margin: 12px auto;
+  text-align: center;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.planner-guide.faq {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: clamp(26px, 6vw, 90px);
+  max-width: 1150px;
+  margin: 36px auto 0;
+  padding: 0 24px;
+  font: 500 .92rem/1.65 var(--font-body);
+}
+.planner-guide h2 {
+  margin: 0 0 14px;
+  font: 800 1.4rem/1.3 var(--font-head);
+  letter-spacing: -.035em;
+}
+.planner-guide .guide-yield {
+  margin: 0;
+  color: var(--muted);
+  font-size: .85rem;
+  font-weight: 700;
+}
+.planner-guide ol { padding-left: 1.4em; margin: 18px 0; }
+.planner-guide li { margin: 12px 0; padding-left: .45em; }
+.planner-guide li::marker { color: var(--accent); font-weight: 800; }
+.planner-guide details { border-top: 1px solid var(--border); }
+.planner-guide details:last-child { border-bottom: 1px solid var(--border); }
+.planner-guide summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+  padding: 14px 0;
+  font: 700 .96rem/1.4 var(--font-body);
+  list-style: none;
+}
+.planner-guide summary::-webkit-details-marker { display: none; }
+.planner-guide summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  flex: none;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.planner-guide details[open] summary::after { transform: rotate(225deg); }
+.planner-guide details p { margin: 0 0 18px; }
+.planner-guide a, .footer a, body > noscript a {
+  color: var(--accent);
+  text-underline-offset: .2em;
+  font-weight: 700;
+}
+.planner-guide [id], #fromPhoto { scroll-margin-top: 18px; }
+.footer a { display: inline-block; padding: 12px; }
+@media (max-width: 760px) {
+  .planner-guide.faq { grid-template-columns: minmax(0, 1fr); padding: 0 18px; }
+}

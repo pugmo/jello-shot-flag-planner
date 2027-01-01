@@ -1,83 +1,61 @@
-# 🍮 Jello Shot Planner
+# Jello Shot Planner
 
-A little browser tool for designing a **jello shot layout** for any party — paint a
-grid where each cell is one shot, pick any colors, and get an exact prep + shopping
-list (gelatin boxes and spirit) for what you painted.
+[Open the planner](https://jelloshotplanner.com/) to design a tray of colored jello shots. Each filled dot is one serving. Empty dots leave space between cups.
 
-It ships with a US flag as the default layout so the page is never blank, but it's a
-**general-purpose planner**: birthdays, team colors, holidays, logos — any occasion.
+## From a photo to a tray
 
-## Features
+1. Select **Start with a photo**, drop an image on the board, or paste one in the editor. The conversion runs in your browser. The planner never uploads the source photo.
+2. Set a **Shot limit** (150 by default). The planner finds a grid up to 60 × 40 that fits your budget. Moving **Grid size** manually changes the limit. Add detail for portraits, or zoom in and drag the subject into position. **Show original** compares the crop with the dots.
+3. Pick 2–12 colors. **Match gelatin colors** uses a fixed set of approximate flavors and tints. Transparent areas stay empty. **Remove solid background** clears connected border pixels while preserving enclosed details. Dithering trades clean edges for smoother gradients.
+4. Apply the preview. Use **Undo photo** to return to the previous layout. Pick a swatch to paint. Drag to draw, right-drag to erase or use the eraser on a phone. In zoom mode, swipe to pan and tap to paint. The arrow keys move the grid cursor. Space paints and Delete erases.
+5. Edit a swatch to change every matching dot. Selecting an existing color combines those batches. Try a shape or an example, or undo and redo edits. Export a PNG or use **View recipe** to print the layout and directions.
 
-- **Paintable grid** — click or drag to paint cells. Right-click erases.
-- **Any shape** — rectangle, circle, star, heart, triangle, or diamond. Cells outside the shape turn off and aren't counted.
-- **Full color picker** — add any colors, rename them (e.g. flavor labels), remove any swatch.
-- **Color from a photo** — upload a photo or logo and auto-convert it into a bounded dot design, with a live preview. Runs entirely in your browser; the image never leaves your device.
-- **Resizable grid** — set columns × rows. Clear the grid in one click.
-- **Live prep list** — running count of each color and the total number of shots.
-- **Liquor & shopping list** — a strength slider sets how strong each jello shot is vs. a traditional 1.5 oz shot, then totals the gelatin boxes and spirit (in oz / cups / bottles) for what you've painted. Each color is treated as its own flavor/box.
-- **Instructions modal** — step-by-step recipe with the exact vodka/water split and yield for your current settings.
-- **Four themes** — Light (default), Dark, Sage, Rosé. Follows your OS by default and remembers your pick.
-- **Loads a US flag by default** — a clean 13-stripe flag with a solid Bright Blue canton (23 × 13).
-- **Export PNG** — save a picture of the plan to print or share.
+## Recipe math
 
-### Color from a photo
+Each color uses a whole number of 3 oz boxes of flavored gelatin. At 10 shots per box, a design with 25 red and 25 blue dots needs 3 boxes of each, with enough mix for about 10 extra servings. Change **Shots per 3 oz box** to match the actual yield of a test batch.
 
-Upload a photo or logo and the planner turns it into a buyable dot design — the
-key trick is that it always reduces to a **small, bounded set of flavors** so the
-shopping list stays real. The whole pipeline runs client-side (no upload). A live
-preview updates as you tweak:
+The [base recipe](https://breadboozebacon.com/vodka-jello-shots/) uses 1 cup boiling water plus 1 cup of cold liquid per box. By default the cold cup is half water and half chilled 80-proof vodka. The slider changes the vodka from 0 to 6 US fl oz per box and replaces the rest with cold water. The zero setting makes an alcohol-free batch. Changing the number of servings keeps the recipe proportions fixed.
 
-- **Detail** — grid size. Keeps the photo's aspect ratio and caps at the app's 60 × 40.
-- **Flavors** — how many colors to quantize to (3–12, default 6). The result can land lower if near-identical colors merge.
-- **Vibrance** — auto-contrast + a saturation boost so the dots pop (0 = untouched).
-- **Dither** — Floyd–Steinberg error diffusion; smoother gradients at low flavor counts, at the cost of a busier, speckled look.
-- **Drop background** — if one color dominates the border, those cells become empty instead of a flavor (great for logos on a solid backdrop).
+Colors and yields are estimates. Try one batch before scaling. Label alcoholic trays clearly and serve only to adults of legal drinking age.
 
-Under the hood it samples each cell in linear light, then quantizes and matches
-colors in **OKLab** (a perceptual space) so the result looks the way your eye
-expects. **Apply to grid** replaces the palette and grid; **Undo photo** restores
-your previous design.
+## Development and checks
 
-### Strength model
+Open `index.html` directly for the planner. No build system or production packages are required. Google Fonts is optional. The email and guestbook routes require Cloudflare Pages Functions. Avoid serving the whole working directory with a generic static server if it contains local credentials.
 
-Baseline is a standard vodka jello-shot recipe: 1 box (3 oz) + 1 cup boiling water +
-½ cup cold water + ½ cup vodka → ~10 shots. Boiling water is fixed at 1 cup/box; the
-remaining cup is split between vodka and cold water. The strength slider slides that
-split — turn it up and the spirit crowds out the water. Past ~1 cup of vodka per box
-there's no water left to set, and the tool warns you. Swap vodka for any 80-proof spirit.
+The tests use Node 22.13+ with SQLite support. Browser checks use a local Chrome installation and skip when Playwright Core is absent. To include them, run the following from this folder.
 
-## Run it
-
-Static site — no build step.
-
-```bash
-# from the project folder, any static server works, e.g.:
-npx serve .
-# or just open index.html in a browser
+```sh
+npm install --no-save --ignore-scripts --package-lock=false playwright-core
+node --test tests/*.test.*
 ```
 
-Fonts (Plus Jakarta Sans / Space Grotesk) load from Google Fonts over the network and
-fall back to system fonts offline — nothing else is fetched.
+- `tests/photo.test.cjs` measures color error in OKLab, feature contrast, transparent and masked outlines, shot limits, stale image handling, and all 66 two-color combinations. Set `PHOTO_REF=7289f4d` to measure the original converter where applicable.
+- `tests/editor.test.mjs` checks every shape and grid size plus editing, touch, keyboard, draw frequency and export. `tests/workflow.test.mjs` exercises import through printing and the separate submission form with network requests intercepted.
+- `tests/recipes.test.cjs` checks batch arithmetic and color suggestions. `tests/seo.test.mjs` checks crawlability, HTML, links, metadata, images and structured data. It cannot predict Google rankings.
+- `tests/services.test.mjs` runs the real schema in memory with a mock sender. No test calls a live mail API.
 
-## Deploy (Cloudflare Pages)
+## Cloudflare Pages setup
 
-The site is plain static files, so it deploys anywhere. The intended target is
-**Cloudflare Pages** connected to this repo:
+Use the **Pages** project connected to this repository, production branch `main`, no build command, output directory `/`. A push to `main` triggers deployment. Keep production secrets out of previews, static files and Git. The `_routes.json` list limits function invocations to the homepage, discovery routes and APIs.
 
-- **Framework preset:** None · **Build command:** *(blank)* · **Output directory:** `/`
-- Attach your custom domain under the Pages project's **Custom domains** tab.
+### Private inbox and guestbook
 
-Every push to `main` redeploys automatically. (Any other static host — GitHub Pages,
-Netlify, plain nginx — works the same way; there's nothing to build.)
+1. Create a Cloudflare D1 database and run [schema.sql](schema.sql) once in its console. Bind it as `PLANNER_DB` under the Pages project's **Settings → Bindings**. See [Pages D1 bindings](https://developers.cloudflare.com/pages/functions/bindings/#d1-databases).
+2. Verify a sending domain with [Resend](https://resend.com/docs/dashboard/domains/introduction) and create a [sending-only key](https://resend.com/docs/dashboard/api-keys/permissions) for that domain.
+3. In the production **Variables and Secrets** settings, set `REVIEW_EMAIL` to the private destination, `MAIL_FROM` to a sender at the verified domain and `RESEND_API_KEY` to the key. Use encrypted secrets. For local development only, Wrangler can read the ignored `.dev.vars` file.
+4. Redeploy after settings changes. A GET to `/api/submissions` should return `{"enabled":true}` when all required bindings exist. This checks configuration presence. Confirm delivery with an authorized test photo before advertising the feature.
 
-## Tweaking
+**Share a photo** uses an independent file picker, preview and consent checkbox. The browser creates a JPEG up to 1 MiB. Only that copy is submitted for [email delivery](https://resend.com/docs/dashboard/emails/attachments). The owner reviews the attachment in the inbox and decides whether to feature it manually. The site has no public upload directory or auto-publish action. As with any incoming mail, treat submissions as untrusted. Missing mail settings leave intake closed. To pause it, set `SUBMISSIONS_OFF=1` and redeploy. To pause notes separately, set `GUESTBOOK_OFF=1`. Global limits are 12 photo attempts and 50 notes per UTC day.
 
-- Starter colors live in the `DEFAULT_PALETTE` array at the top of [`app.js`](app.js).
-- Theme palettes are CSS variables at the top of [`styles.css`](styles.css) (keyed by `data-theme`); the matching PNG-export colors are in the `THEME_PNG` map in [`app.js`](app.js).
-- The default flag layout is in `generateFlag()`.
-- Recipe constants (`SHOT_OZ`, `CUP_OZ`, box yield) are near the top of [`app.js`](app.js).
+### Checking agent activity
 
----
+The domain's [AI Crawl Control](https://developers.cloudflare.com/ai-crawl-control/get-started/) dashboard shows traffic independently of this application. The planner's middleware counts GETs with recognized user-agent names on a small set of routes, without saving IPs, raw user agents, query parameters or referrers. Without D1, recognized visits go to the function log. The application data covers requests reaching the function after deployment. Names are self-reported. These counts include user-initiated fetches and automated crawls and do not measure training use or unique people.
 
-🍮 Plan responsibly. Please drink responsibly too.
+`/llms.txt` invites authorized agents to read the unlisted, noindex `/agents` page and optionally submit a short message to `/api/guestbook`. Anyone can read that invitation. The entries are private, unverified text. There is no public read API. In the D1 console, use these queries to review recent requests and notes.
+
+```sql
+SELECT * FROM recent_crawlers;
+SELECT created, agent, message FROM guestbook ORDER BY id DESC LIMIT 50;
+```
+
+The view covers 30 UTC dates. The underlying aggregate counts and notes remain until removed by the owner.

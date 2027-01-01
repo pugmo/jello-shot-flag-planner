@@ -29,17 +29,17 @@ const EMPTY = null;
 const ERASER = 'eraser';
 
 const SHAPES = [
-  { id: 'rectangle', label: 'Rectangle ▭' },
-  { id: 'circle',    label: 'Circle ⬤' },
-  { id: 'star',      label: 'Star ★' },
-  { id: 'heart',     label: 'Heart ♥' },
-  { id: 'triangle',  label: 'Triangle ▲' },
-  { id: 'diamond',   label: 'Diamond ◆' },
+  { id: 'rectangle', label: 'Rectangle' },
+  { id: 'circle',    label: 'Circle' },
+  { id: 'star',      label: 'Star' },
+  { id: 'heart',     label: 'Heart' },
+  { id: 'triangle',  label: 'Triangle' },
+  { id: 'diamond',   label: 'Diamond' },
 ];
 
 const state = {
-  cols: 23,
-  rows: 13,
+  cols: 17,
+  rows: 14,
   shape: 'rectangle',
   theme: 'light',
   cells: [],          // hex string or null, length cols*rows
@@ -47,18 +47,10 @@ const state = {
   palette: DEFAULT_PALETTE.map((c) => ({ ...c })),
   selected: '#b22234',
   painting: false,
-  strength: 0.25,   // traditional (1.5 oz) shots' worth of liquor per jelly shot
+  strength: 4,      // fl oz of 80-proof spirit per box
   yieldPerBox: 10,  // jelly shots produced by one 3 oz box
   tallyRows: [],    // [{hex, name, n}] computed by updateTally, used by liquor calc
 };
-
-// Recipe + unit constants (baseline: breadboozebacon.com vodka jello shots)
-const SHOT_OZ = 1.5;       // one traditional shot
-const CUP_OZ = 8;          // fluid ounces per cup
-const BOTTLE_750_OZ = 25.36;
-const HANDLE_OZ = 59.17;   // 1.75 L
-const NONBOIL_CUP_OZ = CUP_OZ; // boiling water is fixed at 1 cup/box; the other cup
-                               // is split between vodka and cold water
 
 // --- DOM refs ---
 const els = {
@@ -78,7 +70,7 @@ const els = {
   strengthReadout: document.getElementById('strengthReadout'),
   yield: document.getElementById('yield'),
   liquorOutput: document.getElementById('liquorOutput'),
-  liquorNote: document.getElementById('liquorNote'),
+  prepHint: document.getElementById('prepHint'),
   themeSwitch: document.getElementById('themeSwitch'),
   openInstructions: document.getElementById('openInstructions'),
   closeInstructions: document.getElementById('closeInstructions'),
@@ -92,10 +84,10 @@ const els = {
 
 // Per-theme colors for PNG export (canvas can't read the CSS var gradient).
 const THEME_PNG = {
-  light: { bg: '#eeeff1', empty: '#eceef1' },
-  dark: { bg: '#14151a', empty: '#2a2e39' },
-  sage: { bg: '#f5f6f4', empty: '#e7ebe5' },
-  rose: { bg: '#faf5f6', empty: '#f0e4e8' },
+  light: { bg: '#fbf8f3', empty: '#e6ded8' },
+  dark: { bg: '#14151a', empty: '#373c4a' },
+  sage: { bg: '#f5f6f4', empty: '#dae3d6' },
+  rose: { bg: '#faf5f6', empty: '#ebdbe0' },
 };
 const THEMES = ['light', 'dark', 'sage', 'rose'];
 
@@ -105,17 +97,20 @@ const paletteEntry = (hex) =>
 // --- Shape masks ---
 // Test a cell center, normalized so nx, ny are in (-1, 1). ny grows downward.
 function insideShape(shape, col, row, cols, rows) {
-  const nx = ((col + 0.5) / cols) * 2 - 1;
-  const ny = ((row + 0.5) / rows) * 2 - 1;
+  // Center the integer coordinates before dividing. Mirrored cells then
+  // have exactly opposite signs even when they sit on a shape boundary.
+  const nx = (2 * col + 1 - cols) / cols;
+  const ny = (2 * row + 1 - rows) / rows;
   switch (shape) {
     case 'circle':
       return nx * nx + ny * ny <= 1.0;
     case 'diamond':
       return Math.abs(nx) + Math.abs(ny) <= 1.0;
     case 'triangle': // apex at top
-      return Math.abs(nx) <= (ny + 1) / 2;
+      return Math.abs(2 * col + 1 - cols) * 2 * rows <= (2 * row + 1) * cols;
     case 'star':
-      return pointInPolygon(nx, ny, starPolygon());
+      // No cell center falls inside the star at 2 × 2. Keep tiny grids editable.
+      return (cols === 2 && rows === 2) || pointInPolygon(nx, ny, starPolygon());
     case 'heart': {
       const X = nx * 1.25;
       const Y = -ny * 1.25; // flip so Y points up
@@ -168,6 +163,53 @@ function recomputeActive() {
   }
 }
 
+// Store one snapshot per edit, including an entire drag as a single edit.
+// Importing a new photo starts a separate history (Undo photo restores the original).
+const undoStack = [];
+const redoStack = [];
+const editor = {
+  undo: document.getElementById('undo'),
+  redo: document.getElementById('redo'),
+  name: document.getElementById('colorName'),
+  replace: document.getElementById('replaceColor'),
+  remove: document.getElementById('removeColor'),
+  board: document.getElementById('board'),
+  zoom: document.getElementById('zoomGrid'),
+};
+
+function editorSnapshot() {
+  const { cols, rows, shape, selected, cells, palette } = state;
+  return { cols, rows, shape, selected, cells: cells.slice(), palette: palette.map(c => ({ ...c })) };
+}
+function updateHistoryButtons() {
+  editor.undo.disabled = !undoStack.length;
+  editor.redo.disabled = !redoStack.length;
+}
+function resetEditorHistory() {
+  undoStack.length = redoStack.length = 0;
+  updateHistoryButtons();
+  setZoom(false);
+}
+function startEdit() {
+  undoStack.push(editorSnapshot());
+  if (undoStack.length > 30) undoStack.shift();
+  redoStack.length = 0;
+  updateHistoryButtons();
+}
+function restoreEdit(redo = false) {
+  const from = redo ? redoStack : undoStack;
+  if (!from.length || state.painting) return;
+  (redo ? undoStack : redoStack).push(editorSnapshot());
+  Object.assign(state, from.pop());
+  updateHistoryButtons();
+  els.cols.value = state.cols;
+  els.rows.value = state.rows;
+  recomputeActive();
+  buildShapeButtons();
+  buildPalette();
+  buildGrid();
+}
+
 // --- Shape buttons ---
 function buildShapeButtons() {
   els.shapes.innerHTML = '';
@@ -175,10 +217,16 @@ function buildShapeButtons() {
     const b = document.createElement('button');
     b.className = 'shape-btn' + (state.shape === s.id ? ' selected' : '');
     b.textContent = s.label;
+    b.setAttribute('aria-pressed', state.shape === s.id);
     b.addEventListener('click', () => {
+      if (state.shape === s.id) return;
+      startEdit();
       state.shape = s.id;
       recomputeActive();
-      buildShapeButtons();
+      for (const button of els.shapes.children) {
+        button.classList.toggle('selected', button === b);
+        button.setAttribute('aria-pressed', button === b);
+      }
       buildGrid();
     });
     els.shapes.appendChild(b);
@@ -190,9 +238,10 @@ function buildPalette() {
   els.palette.innerHTML = '';
   state.palette.forEach((c) => {
     const sw = document.createElement('button');
-    sw.className = 'swatch' + (state.selected === c.hex ? ' selected' : '');
+    sw.className = 'swatch';
+    sw.dataset.color = c.hex;
     sw.style.background = c.hex;
-    sw.title = `${c.name} (double-click to rename, shift-click to remove)`;
+    sw.title = c.name;
     sw.setAttribute('aria-label', c.name);
     sw.addEventListener('click', (e) => {
       if (e.shiftKey) {
@@ -203,22 +252,37 @@ function buildPalette() {
     });
     sw.addEventListener('dblclick', (e) => {
       e.preventDefault();
-      renameColor(c.hex);
+      editor.name.select();
     });
     els.palette.appendChild(sw);
   });
 
   const eraser = document.createElement('button');
-  eraser.className = 'swatch eraser' + (state.selected === ERASER ? ' selected' : '');
+  eraser.className = 'swatch eraser';
+  eraser.dataset.color = ERASER;
+  eraser.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 14 11-11 7 7-11 11H9l-6-6zM7 10l7 7m-4 4h11"/></svg>Eraser';
   eraser.title = 'Eraser';
   eraser.setAttribute('aria-label', 'Eraser');
   eraser.addEventListener('click', () => selectColor(ERASER));
   els.palette.appendChild(eraser);
+  selectColor(state.selected);
 }
 
 function selectColor(id) {
   state.selected = id;
-  buildPalette();
+  // Preserve keyboard focus and double clicks by keeping the buttons mounted.
+  for (const sw of els.palette.children) {
+    const selected = sw.dataset.color === id;
+    sw.classList.toggle('selected', selected);
+    sw.setAttribute('aria-pressed', selected);
+  }
+  const entry = paletteEntry(id);
+  editor.name.value = entry?.name ?? 'Eraser';
+  editor.replace.value = entry?.hex ?? '#ffffff';
+  editor.name.disabled = editor.replace.disabled = editor.remove.disabled = !entry;
+  document.getElementById('colorHint').textContent = entry
+    ? 'Edit a color or its name to update every matching shot.'
+    : 'Tap or drag on the layout to remove shots.';
 }
 
 function addColor(hex) {
@@ -226,58 +290,130 @@ function addColor(hex) {
     selectColor(paletteEntry(hex).hex); // already exists, just select it
     return;
   }
-  const name = `Color ${state.palette.length + 1}`;
+  startEdit();
+  const name = DEFAULT_PALETTE.find(c => c.hex === hex)?.name || hex.toUpperCase();
   state.palette.push({ hex, name });
-  selectColor(hex);
+  state.selected = hex;
+  buildPalette();
 }
 
 function removeColor(hex) {
-  state.palette = state.palette.filter(
-    (c) => c.hex.toLowerCase() !== hex.toLowerCase()
-  );
+  if (!paletteEntry(hex)) return;
+  startEdit();
+  state.palette = state.palette.filter(c => c.hex !== hex);
+  state.cells = state.cells.map(cell => cell === hex ? EMPTY : cell);
   if (state.selected === hex) state.selected = state.palette[0]?.hex ?? ERASER;
   buildPalette();
+  buildGrid();
+}
+
+function renameColor(name) {
+  const entry = paletteEntry(state.selected);
+  if (!entry) return;
+  editor.name.value = name.trim() || entry.name;
+  if (entry.name === editor.name.value) return;
+  startEdit();
+  entry.name = editor.name.value;
+  entry.customName = true;
+  // A change on blur may be followed by a click on another swatch. Replacing
+  // the buttons between pointerdown and click would discard that selection.
+  const selected = els.palette.querySelector('.selected');
+  selected.title = entry.name;
+  selected.setAttribute('aria-label', entry.name);
+  state.cells.forEach((hex, i) => {
+    if (hex === entry.hex) gridCells[i].setAttribute('aria-label', entry.name);
+  });
   updateTally();
 }
 
-function renameColor(hex) {
-  const entry = paletteEntry(hex);
-  if (!entry) return;
-  const name = prompt('Name this color (e.g. flavor):', entry.name);
-  if (name && name.trim()) {
-    entry.name = name.trim();
-    buildPalette();
-    updateTally();
+function replaceColor(hex) {
+  const prev = state.selected;
+  const entry = paletteEntry(prev);
+  if (!entry || hex === prev) return;
+  startEdit();
+  const match = paletteEntry(hex);
+  if (match) {
+    // Reusing a swatch combines the two batches.
+    state.palette = state.palette.filter(c => c !== entry);
+    hex = match.hex;
+  } else {
+    if (!entry.customName) entry.name = DEFAULT_PALETTE.find(c => c.hex === hex)?.name || hex.toUpperCase();
+    entry.hex = hex;
   }
+  state.cells = state.cells.map(cell => cell === prev ? hex : cell);
+  state.selected = hex;
+  buildPalette();
+  buildGrid();
 }
 
 // --- Grid ---
+let cursor = 0;
+let gridCells = [];
+let pendingTally = 0;
+
+function setCursor(index) {
+  gridCells[cursor]?.classList.remove('cursor');
+  cursor = index;
+  const cell = gridCells[cursor];
+  cell.classList.add('cursor');
+  els.grid.setAttribute('aria-activedescendant', cell.id);
+}
+
 function buildGrid() {
-  els.grid.style.gridTemplateColumns = `repeat(${state.cols}, 1fr)`;
-  els.grid.innerHTML = '';
-  for (let i = 0; i < state.cols * state.rows; i++) {
+  document.getElementById('layoutSize').textContent = `${state.cols} × ${state.rows}`;
+  els.grid.style.setProperty('--columns', state.cols);
+  els.grid.style.setProperty('--rows', state.rows);
+  els.grid.setAttribute('aria-rowcount', state.rows);
+  els.grid.setAttribute('aria-colcount', state.cols);
+  const fragment = document.createDocumentFragment();
+  gridCells = [];
+  let row;
+  for (let i = 0; i < state.cells.length; i++) {
+    if (i % state.cols === 0) {
+      row = document.createElement('div');
+      row.className = 'grid-row';
+      row.setAttribute('role', 'row');
+      fragment.appendChild(row);
+    }
     const cell = document.createElement('div');
-    cell.className = 'cell' + (state.active[i] ? '' : ' inactive');
+    cell.id = 'shot-' + i;
     cell.dataset.index = i;
-    paintCellEl(cell, state.cells[i]);
-    els.grid.appendChild(cell);
+    cell.className = 'cell' + (state.active[i] ? '' : ' inactive');
+    cell.setAttribute('role', 'gridcell');
+    if (!state.active[i]) {
+      cell.setAttribute('aria-disabled', 'true');
+      cell.setAttribute('aria-label', 'Outside shape');
+    } else paintCellEl(cell, state.cells[i]);
+    row.appendChild(cell);
+    gridCells.push(cell);
   }
+  els.grid.replaceChildren(fragment);
+  setCursor(state.active[cursor] ? cursor : Math.max(0, state.active.indexOf(true)));
+  if (pendingTally) cancelAnimationFrame(pendingTally);
+  pendingTally = 0;
   updateTally();
 }
 
 function paintCellEl(cell, hex) {
-  if (hex) cell.style.background = hex;
-  else cell.style.removeProperty('background');
+  if (hex) cell.style.backgroundColor = hex;
+  else cell.style.removeProperty('background-color');
+  cell.classList.toggle('filled', !!hex);
+  cell.setAttribute('aria-label', hex ? (paletteEntry(hex)?.name || hex) : 'Empty');
 }
 
-function applyPaint(index) {
-  if (!state.active[index]) return; // can't paint outside the shape
-  const value = state.selected === ERASER ? EMPTY : state.selected;
-  if (state.cells[index] === value) return;
+function applyPaint(index, value) {
+  if (!state.active[index] || state.cells[index] === value) return;
+  if (!state.painting || !state.painting.edited) {
+    startEdit();
+    if (state.painting) state.painting.edited = true;
+  }
   state.cells[index] = value;
-  const cell = els.grid.children[index];
-  if (cell) paintCellEl(cell, value);
-  updateTally();
+  paintCellEl(gridCells[index], value);
+  // Paint immediately. Count and render ingredients at most once per frame.
+  if (!pendingTally) pendingTally = requestAnimationFrame(() => {
+    pendingTally = 0;
+    updateTally();
+  });
 }
 
 // --- Tally ---
@@ -291,7 +427,10 @@ function updateTally() {
     total++;
   }
 
-  els.totalCount.textContent = total;
+  if (els.totalCount.textContent !== String(total)) {
+    els.totalCount.textContent = total;
+    document.getElementById('shotUnit').textContent = total === 1 ? 'shot' : 'shots';
+  }
 
   // Show only colors actually used, in palette order then any painted extras.
   const rows = [];
@@ -307,155 +446,147 @@ function updateTally() {
     if (!seen.has(hex)) rows.push({ hex, name: hex.toUpperCase(), n });
   });
 
-  els.tallyList.innerHTML = '';
-  rows.forEach((row) => {
-    const li = document.createElement('li');
-    const chip = document.createElement('span');
-    chip.className = 'tally-chip';
-    chip.style.background = row.hex;
-    const name = document.createElement('span');
-    name.className = 'tally-name';
-    name.textContent = row.name;
-    const num = document.createElement('span');
-    num.className = 'tally-num';
-    num.textContent = row.n;
-    li.append(chip, name, num);
-    els.tallyList.appendChild(li);
-  });
-
   state.tallyRows = rows;
   updateLiquor();
 }
 
-// --- Liquor & ingredient calculator ---
-// Each color = a flavor = its own box(es). Everything scales by whole boxes,
-// since you make a full box at a time. Vodka per box comes from the strength
-// slider; boiling water is a fixed 1 cup/box and cold water fills the rest of
-// the second cup. Past ~0.53 strength there's no water left and it won't set.
+function recipeElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text != null) element.textContent = text;
+  return element;
+}
+
+function recipeChip(hex) {
+  const chip = recipeElement('span', 'tally-chip');
+  chip.style.background = hex;
+  return chip;
+}
+
+function boxCount(n) {
+  return n + (n === 1 ? ' box' : ' boxes');
+}
+
+function flavorHint({ flavor, finish }) {
+  return finish ? flavor + ' + ' + finish : flavor;
+}
+
+function mixLabel({ spirit, cold }) {
+  return spirit ? Recipes.cups(spirit) + ' chilled vodka + ' + Recipes.cups(cold) + ' cold water'
+    : Recipes.cups(cold) + ' cold water';
+}
+
+function currentRecipe() {
+  return Recipes.calculate(state.tallyRows, state.yieldPerBox, state.strength);
+}
+
+// Keep the shopping list compact. Only build the complete directions on demand.
 function updateLiquor() {
-  const strength = state.strength;     // traditional shots per jello shot
-  const yld = state.yieldPerBox;
-
-  const vodkaPerShot = strength * SHOT_OZ;          // fl oz of spirit in one shot
-  const vodkaPerBox = vodkaPerShot * yld;           // fl oz per box
-  const coldPerBox = NONBOIL_CUP_OZ - vodkaPerBox;  // fl oz; negative = won't set
-  const willSet = coldPerBox >= 0;
-
-  els.strengthReadout.textContent = `${strength.toFixed(2)}× a shot`;
-
-  // Live recipe lines inside the Instructions modal.
-  if (willSet) {
-    els.recipeColdLine.textContent =
-      `${fmtCups(vodkaPerBox)} chilled vodka + ${fmtCups(coldPerBox)} cold water (1 cup total)`;
-  } else {
-    els.recipeColdLine.textContent =
-      'up to 1 cup chilled vodka (currently too strong to set — lower the strength)';
-  }
-  els.recipeYieldLine.textContent = `${yld} shots per box`;
-  els.recipeSummary.textContent =
-    `Your settings: ${fmtOz(vodkaPerBox)} of spirit per 3 oz box, yielding ${yld} shots each. ` +
-    'Adjust the strength and yield to update these steps.';
-
-  // boxes per flavor (only colors actually used)
-  const used = state.tallyRows.filter((r) => r.n > 0);
-  let totalBoxes = 0;
-  const perFlavor = used.map((r) => {
-    const boxes = Math.ceil(r.n / yld);
-    totalBoxes += boxes;
-    return { ...r, boxes };
+  const { batches, boxes, spirit, extra, shots } = currentRecipe();
+  const strengthText = state.strength ? Recipes.cups(state.strength) : 'None';
+  els.strengthReadout.textContent = strengthText;
+  els.strength.setAttribute('aria-valuetext', state.strength ? strengthText + ' per box' : 'Alcohol-free');
+  const display = batches.map(({ hex, name, n, boxes, suggestion }) => {
+    const li = recipeElement('li');
+    const label = recipeElement('span', 'tally-name', name);
+    const flavor = flavorHint(suggestion);
+    const sub = (flavor.toLowerCase() === name.toLowerCase() ? '' : flavor + ' · ') + boxCount(boxes);
+    label.append(recipeElement('small', '', sub));
+    li.append(recipeChip(hex), label, recipeElement('span', 'tally-num', n));
+    return li;
   });
-
-  const totalVodka = totalBoxes * vodkaPerBox;
-
+  els.tallyList.replaceChildren(...display);
+  els.prepHint.textContent = shots
+    ? 'One portion per filled dot. Flavors are approximate color matches.'
+    : 'Add a photo or paint a dot to start your list.';
   const items = [
-    {
-      icon: '🍮',
-      name: 'Gelatin boxes',
-      val: `${totalBoxes}`,
-      sub: perFlavor.length ? '3 oz box each · one flavor per color:' : 'paint some shots first',
-      flavors: perFlavor,
-    },
-    {
-      icon: '🥃',
-      name: 'Vodka / spirit',
-      val: fmtOz(totalVodka),
-      sub: `${fmtCups(totalVodka)} · ${fmtBottles(totalVodka)}`,
-    },
+    ['Gelatin', boxCount(boxes), boxes ? '3 oz each · ' + (extra ? 'about ' + extra + ' extra ' + (extra === 1 ? 'pour' : 'pours') : 'no extra pours') : ''],
+    ['Vodka', spirit + ' fl oz', spirit ? Recipes.cups(spirit) + ' · buy ' + Math.ceil(spirit * 29.57353 / 750) + ' × 750 mL' :
+      state.strength ? '' : 'Alcohol-free · use cold water instead'],
   ];
+  els.liquorOutput.replaceChildren(...items.map(([label, value, sub]) => {
+    const li = recipeElement('li');
+    li.append(recipeElement('span', 'liquor-name', label), recipeElement('span', 'liquor-val', value));
+    if (sub) li.append(recipeElement('span', 'liquor-sub', sub));
+    return li;
+  }));
+  els.openInstructions.disabled = !shots;
+}
 
-  els.liquorOutput.innerHTML = '';
-  items.forEach((it) => {
-    const li = document.createElement('li');
-
-    const icon = document.createElement('span');
-    icon.className = 'liquor-icon';
-    icon.textContent = it.icon;
-
-    const name = document.createElement('span');
-    name.className = 'liquor-name';
-    name.textContent = it.name;
-
-    const val = document.createElement('span');
-    val.className = 'liquor-val';
-    val.textContent = it.val;
-
-    const sub = document.createElement('span');
-    sub.className = 'liquor-sub';
-    sub.textContent = it.sub;
-
-    li.append(icon, name, val, sub);
-
-    if (it.flavors && it.flavors.length) {
-      const list = document.createElement('ul');
-      list.className = 'flavor-breakdown';
-      it.flavors.forEach((f) => {
-        const fli = document.createElement('li');
-        const dot = document.createElement('span');
-        dot.className = 'flavor-dot';
-        dot.style.background = f.hex;
-        const t = document.createElement('span');
-        t.textContent = `${f.name}: ${f.boxes} box${f.boxes === 1 ? '' : 'es'} (${f.n} shots)`;
-        fli.append(dot, t);
-        list.appendChild(fli);
-      });
-      li.appendChild(list);
-    }
-
-    els.liquorOutput.appendChild(li);
-  });
-
-  // Safety cue: only surfaced when the mix won't set, so it doesn't compete
-  // with the shopping numbers the rest of the time. Full recipe math lives in
-  // the Instructions modal.
-  if (!willSet) {
-    els.liquorNote.hidden = false;
-    els.liquorNote.textContent =
-      '⚠️ Too much spirit to set — the vodka exceeds 1 cup per box with no water to firm it up. Lower the strength.';
-  } else {
-    els.liquorNote.hidden = true;
-    els.liquorNote.textContent = '';
+function renderRecipe() {
+  const plan = currentRecipe();
+  const { boxes, shots, batches, perBox, extra, spirit, yieldPerBox } = plan;
+  els.recipeSummary.textContent = shots + ' planned · about ' + extra + ' extra · ' +
+    (spirit ? (perBox.spirit / yieldPerBox).toFixed(2) + ' fl oz of vodka per serving' : 'Alcohol-free');
+  const supplies = new Set(batches.map(row => row.suggestion.finish).filter(Boolean));
+  const flavors = new Map();
+  for (const { suggestion, boxes } of batches) {
+    flavors.set(suggestion.flavor, (flavors.get(suggestion.flavor) || 0) + boxes);
   }
+  document.getElementById('flavorTotals').textContent = [...flavors]
+    .map(([flavor, count]) => flavor + ' × ' + count).join(' · ');
+  document.getElementById('recipeTips').textContent =
+    'Flavors are approximate matches. For different shades, tint a small sample first, then adjust each batch a drop at a time.' +
+    (supplies.has('white whipped topping') ? ' Add whipped topping just before serving.' : '');
+  document.getElementById('shoppingList').textContent =
+    boxCount(boxes) + ' of flavored gelatin (3 oz each), ' +
+    (spirit ? spirit + ' fl oz of 80-proof vodka (' + Recipes.cups(spirit) + '), ' : '') +
+    (shots + extra) + ' portion cups (2 oz)' + (supplies.size ? ', ' + [...supplies].join(', ') : '') + '.';
+  document.getElementById('recipeBatches').replaceChildren(...batches.map(row => {
+    const li = recipeElement('li');
+    const label = recipeElement('div');
+    const flavor = flavorHint(row.suggestion);
+    label.append(recipeElement('strong', '', row.name + ' · ' + row.n + ' to place'),
+      recipeElement('span', '', boxCount(row.boxes) + ' · ' + flavor),
+      recipeElement('span', '', Recipes.cups(row.hot) + ' boiling water + ' + mixLabel(row)));
+    li.append(recipeChip(row.hex), label);
+    return li;
+  }));
+  els.recipeColdLine.textContent = mixLabel(perBox);
+  els.recipeYieldLine.textContent = yieldPerBox + ' portion cups per box';
+  document.getElementById('recipeFoot').textContent = spirit
+    ? 'For adults of legal drinking age. Label alcoholic trays clearly and serve responsibly.'
+    : 'This batch is alcohol-free. Label the tray if you’re serving other versions too.';
 }
 
-// --- Formatting helpers ---
-function fmtOz(oz) {
-  return `${round(oz, 1)} fl oz`;
-}
-function fmtCups(oz) {
-  const cups = round(oz / CUP_OZ, 1);
-  return `${cups} cup${cups === 1 ? '' : 's'}`;
-}
-function fmtBottles(oz) {
-  if (oz >= HANDLE_OZ) {
-    const n = round(oz / HANDLE_OZ, 1);
-    return `${n} × 1.75 L handle${n === 1 ? '' : 's'}`;
+// --- Examples ---
+const COCKTAIL = [
+  '.............gg..',
+  '..yy........g....',
+  '....y......rrr...',
+  '.....y.....rrr...',
+  '.bbbbbbbbbbbbbbb.',
+  '..bpppppppppppb..',
+  '...bpppppppppb...',
+  '....bpppppppb....',
+  '.....bpppppb.....',
+  '......bpppb......',
+  '.......bbb.......',
+  '........b........',
+  '........b........',
+  '.....bbbbbbb.....',
+];
+function loadExample(name) {
+  setZoom(false);
+  state.palette = DEFAULT_PALETTE.map(c => ({ ...c }));
+  state.selected = state.palette[0].hex;
+  state.shape = 'rectangle';
+  if (name === 'flag') {
+    state.cols = 23;
+    state.rows = 13;
+    generateFlag();
+    return;
   }
-  const n = round(oz / BOTTLE_750_OZ, 1);
-  return `${n} × 750 mL bottle${n === 1 ? '' : 's'}`;
-}
-function round(n, places) {
-  const p = 10 ** places;
-  return Math.round(n * p) / p;
+  const key = { r: FLAG_RED, b: FLAG_CANTON, p: '#ff5fa2', y: '#ffd400', g: '#2e9e3f' };
+  state.cols = COCKTAIL[0].length;
+  state.rows = COCKTAIL.length;
+  state.cells = Array.from(COCKTAIL.join(''), mark => key[mark] || EMPTY);
+  els.cols.value = state.cols;
+  els.rows.value = state.rows;
+  recomputeActive();
+  buildShapeButtons();
+  buildPalette();
+  buildGrid();
 }
 
 // --- US flag generator ---
@@ -499,11 +630,15 @@ function generateFlag() {
 
 // --- Resize ---
 function resizeGrid() {
-  const newCols = clamp(parseInt(els.cols.value, 10) || 1, 1, 60);
-  const newRows = clamp(parseInt(els.rows.value, 10) || 1, 1, 40);
+  const newCols = els.cols.valueAsNumber;
+  const newRows = els.rows.valueAsNumber;
+  if (!els.cols.validity.valid || !els.rows.validity.valid) return;
   const old = state.cells;
   const oldCols = state.cols;
   const oldRows = state.rows;
+  if (newCols === oldCols && newRows === oldRows) return;
+  startEdit();
+  setZoom(false);
   const next = new Array(newCols * newRows).fill(EMPTY);
   for (let r = 0; r < newRows; r++) {
     for (let c = 0; c < newCols; c++) {
@@ -523,6 +658,8 @@ function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
 
 // --- Clear ---
 function clearGrid() {
+  if (!state.cells.some(Boolean)) return;
+  startEdit();
   state.cells = new Array(state.cols * state.rows).fill(EMPTY);
   recomputeActive();
   buildGrid();
@@ -537,6 +674,7 @@ function setTheme(name, userInitiated) {
   document.documentElement.dataset.theme = name;
   els.themeSwitch.querySelectorAll('button').forEach((b) => {
     b.classList.toggle('active', b.dataset.theme === name);
+    b.setAttribute('aria-pressed', b.dataset.theme === name);
   });
   if (userInitiated) {
     try { localStorage.setItem('jspl:theme', name); } catch (e) { /* ignore */ }
@@ -567,13 +705,45 @@ function initTheme() {
   }
 }
 
-// --- Instructions modal ---
-function openModal() { els.modalOverlay.hidden = false; }
-function closeModal() { els.modalOverlay.hidden = true; }
+// --- Shared dialogs ---
+let currentDialog = null;
+function showDialog(overlay, opener) {
+  if (currentDialog) return;
+  const background = [...document.body.children].filter(el =>
+    el !== overlay && !el.hidden && !el.inert && el.tagName !== 'SCRIPT');
+  currentDialog = { overlay, opener, background };
+  overlay.hidden = false;
+  for (const el of background) el.inert = true;
+  document.body.classList.add('dialog-open');
+  overlay.querySelector('.modal').scrollTop = 0;
+  overlay.querySelector('.modal-close').focus({ preventScroll: true });
+}
+
+function hideDialog(overlay) {
+  if (currentDialog?.overlay !== overlay) return;
+  const { opener, background } = currentDialog;
+  currentDialog = null;
+  overlay.hidden = true;
+  for (const el of background) el.inert = false;
+  document.body.classList.remove('dialog-open');
+  opener.focus({ preventScroll: true });
+}
+
+function openModal() {
+  if (pendingTally) {
+    cancelAnimationFrame(pendingTally);
+    pendingTally = 0;
+    updateTally();
+  }
+  if (!state.tallyRows.length) return;
+  renderRecipe();
+  showDialog(els.modalOverlay, els.openInstructions);
+}
+function closeModal() { hideDialog(els.modalOverlay); }
 
 // --- PNG export (draws active cells as filled circles) ---
 function exportPng() {
-  const cell = 24, gap = 3, pad = 12;
+  const cell = 36, gap = 4, pad = 18;
   const w = state.cols * cell + (state.cols - 1) * gap + pad * 2;
   const h = state.rows * cell + (state.rows - 1) * gap + pad * 2;
   const canvas = document.createElement('canvas');
@@ -591,25 +761,41 @@ function exportPng() {
     const y = pad + row * (cell + gap);
     ctx.fillStyle = state.cells[i] || png.empty;
     ctx.beginPath();
-    ctx.arc(x + cell / 2, y + cell / 2, cell / 2, 0, Math.PI * 2);
+    ctx.arc(x + cell / 2, y + cell / 2, state.cells[i] ? cell / 2 : cell / 6, 0, Math.PI * 2);
     ctx.fill();
+    if (state.cells[i]) {
+      ctx.strokeStyle = state.theme === 'dark' ? '#ffffff50' : '#38151f30';
+      ctx.stroke();
+    }
   }
-  const link = document.createElement('a');
-  link.download = 'jello-layout.png';
-  link.href = canvas.toDataURL('image/png');
-  link.click();
+  canvas.toBlob(blob => {
+    if (!blob) return;
+    const link = document.createElement('a');
+    link.download = 'jello-layout.png';
+    link.href = URL.createObjectURL(blob);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  });
 }
 
 // --- Photo → grid ---------------------------------------------------------
-// Turn an uploaded image into a bounded dot design: sample one average color
-// per cell, quantize the whole image down to N flavors (median cut), and paint.
-// Fully client-side; the image never leaves the browser. Isolated like a preset.
+// All decoding, sampling and color matching happen locally.
 const imgEls = {
   overlay: document.getElementById('imageOverlay'),
   drop: document.getElementById('imageDrop'),
   file: document.getElementById('imageFile'),
   dropText: document.getElementById('dropText'),
+  compare: document.getElementById('comparePhoto'),
   preview: document.getElementById('imagePreview'),
+  editor: document.getElementById('imageEditor'),
+  budget: document.getElementById('imgBudget'),
+  zoom: document.getElementById('imgZoom'),
+  zoomReadout: document.getElementById('imgZoomReadout'),
+  panHint: document.getElementById('imgPanHint'),
+  tip: document.getElementById('photoTip'),
+  gelatin: document.getElementById('imgGelatin'),
+  palette: document.getElementById('imgPalette'),
+  message: document.getElementById('imgMessage'),
   detail: document.getElementById('imgDetail'),
   detailReadout: document.getElementById('imgDetailReadout'),
   colors: document.getElementById('imgColors'),
@@ -626,10 +812,14 @@ const imgEls = {
   undoPhoto: document.getElementById('undoPhoto'),
 };
 
-let imgImage = null;      // the loaded HTMLImageElement
-let imgSrc = null;        // { lin: Float32Array, sw, sh } — linear-light source pixels, cached per image
-let imgCellCache = null;  // { cols, rows, lin: [[r,g,b], …] } — per-cell linear averages, cached per grid size
-let imgResult = null;     // last computed { cols, rows, palette, cells, droppedBg }
+let imgImage = null;      // original dimensions only; don't keep large photos alive
+let imgSrc = null;        // bounded RGBA buffer and summed areas
+let imgCellCache = null;  // sample again only after size, crop or mask changes
+let imgResult = null;
+let imgRequest = null;    // object URL for the current in-flight decode
+let imgPan = { x: 0.5, y: 0.5 };
+let showOriginal = false;
+let imgDrag = null;
 let imgRaf = 0;           // rAF handle to coalesce slider input
 let imgSnapshot = null;   // pre-apply state, for one-level undo
 
@@ -669,134 +859,227 @@ function oklabToHex(o) {
   return `#${h(r)}${h(g)}${h(b)}`;
 }
 
-// ---- Sampling (gamma-correct) --------------------------------------------
-// Decode the image to linear light once (alpha composited over white), cached
-// per image; then average source pixels per grid cell in linear space.
+// ---- Sampling -----------------------------------------------------------
+// Keep straight alpha for detecting a backdrop. Integrate premultiplied linear
+// light so edge pixels don't pick up white halos or hidden RGB from a PNG.
+const linearChannel = Float32Array.from({ length: 256 }, (_, i) => srgbToLinear(i));
+
 function buildImageSource(img) {
-  const cap = 320;
-  const scale = Math.min(1, cap / Math.max(img.naturalWidth, img.naturalHeight));
+  const scale = Math.min(1, 384 / Math.max(img.naturalWidth, img.naturalHeight));
   const sw = Math.max(1, Math.round(img.naturalWidth * scale));
   const sh = Math.max(1, Math.round(img.naturalHeight * scale));
   const cv = document.createElement('canvas');
   cv.width = sw;
   cv.height = sh;
   const ctx = cv.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, sw, sh);
-  const d = ctx.getImageData(0, 0, sw, sh).data;
-  const lin = new Float32Array(sw * sh * 3);
-  for (let i = 0; i < sw * sh; i++) {
-    const k = i * 4;
-    const a = d[k + 3] / 255;
-    lin[i * 3] = srgbToLinear(d[k]) * a + (1 - a);
-    lin[i * 3 + 1] = srgbToLinear(d[k + 1]) * a + (1 - a);
-    lin[i * 3 + 2] = srgbToLinear(d[k + 2]) * a + (1 - a);
-  }
-  return { lin, sw, sh };
-}
-function sampleCellsLinear(src, cols, rows) {
-  const { lin, sw, sh } = src;
-  const cells = new Array(cols * rows);
-  for (let r = 0; r < rows; r++) {
-    const y0 = Math.floor((r * sh) / rows);
-    const y1 = Math.max(y0 + 1, Math.floor(((r + 1) * sh) / rows));
-    for (let c = 0; c < cols; c++) {
-      const x0 = Math.floor((c * sw) / cols);
-      const x1 = Math.max(x0 + 1, Math.floor(((c + 1) * sw) / cols));
-      let R = 0;
-      let G = 0;
-      let B = 0;
-      let n = 0;
-      for (let y = y0; y < y1; y++) {
-        for (let x = x0; x < x1; x++) {
-          const k = (y * sw + x) * 3;
-          R += lin[k];
-          G += lin[k + 1];
-          B += lin[k + 2];
-          n++;
-        }
-      }
-      cells[r * cols + c] = [R / n, G / n, B / n];
-    }
-  }
-  return cells;
+  const rgba = ctx.getImageData(0, 0, sw, sh).data;
+  const src = { rgba, sw, sh, canvas: cv };
+  src.full = photoAreas(src);
+  return src;
 }
 
-// ---- Vibrance / auto-contrast (in OKLab) ---------------------------------
-// Stretch lightness to the 2–98th percentile and boost chroma (muted colors
-// more than already-saturated ones). amount 0..1; 0 leaves the image untouched.
+// Flood from a dominant opaque border before quantizing. Enclosed details of
+// the same color (eyes, counters in lettering) must survive.
+function edgeBackground({ rgba, sw, sh }) {
+  const border = [];
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      if (!y || y === sh - 1 || !x || x === sw - 1) border.push(y * sw + x);
+    }
+  }
+  const median = [0, 1, 2].map(c =>
+    border.map(i => rgba[i * 4 + c]).sort((a, b) => a - b)[border.length >> 1]);
+  const mask = new Uint8Array(sw * sh);
+  const queue = [];
+  function visit(i) {
+    const j = i * 4;
+    if (mask[i] || rgba[j + 3] < 220) return;
+    const d2 = (rgba[j] - median[0]) ** 2 + (rgba[j + 1] - median[1]) ** 2 +
+      (rgba[j + 2] - median[2]) ** 2;
+    if (d2 <= 34 ** 2) {
+      mask[i] = 1;
+      queue.push(i);
+    }
+  }
+  border.forEach(visit);
+  if (queue.length < 0.7 * border.length) return null;
+  for (let k = 0; k < queue.length; k++) {
+    const i = queue[k];
+    if (i % sw) visit(i - 1);
+    if (i % sw < sw - 1) visit(i + 1);
+    if (i >= sw) visit(i - sw);
+    if (i < sw * (sh - 1)) visit(i + sw);
+  }
+  return queue.length === sw * sh ? null : mask;
+}
+
+// A summed-area table allows many fast shot-limit and crop previews without
+// walking every source pixel. Each row has a leading zero and so does the top.
+function photoAreas({ rgba, sw, sh }, mask) {
+  const stride = (sw + 1) * 4;
+  const sums = new Float64Array(stride * (sh + 1));
+  let maxAlpha = 0;
+  for (let y = 0; y < sh; y++) {
+    const row = [0, 0, 0, 0];
+    for (let x = 0; x < sw; x++) {
+      const i = y * sw + x;
+      const a = mask && mask[i] ? 0 : rgba[i * 4 + 3] / 255;
+      maxAlpha = Math.max(maxAlpha, a);
+      const j = stride * (y + 1) + (x + 1) * 4;
+      for (let c = 0; c < 4; c++) {
+        row[c] += c === 3 ? a : linearChannel[rgba[i * 4 + c]] * a;
+        sums[j + c] = sums[j + c - stride] + row[c];
+      }
+    }
+  }
+  return { sums, stride, maxAlpha };
+}
+
+function photoCrop(src, zoom) {
+  const width = src.sw / zoom, height = src.sh / zoom;
+  const left = imgPan.x * (src.sw - width), top = imgPan.y * (src.sh - height);
+  return { left, top, width, height };
+}
+
+// Bilinear interpolation of the integral gives exact fractional cell areas.
+// Small icons can be enlarged without a systematic top-left sampling bias.
+function sampleCellsLinear(src, areas, cols, rows, zoom, alphaScratch = null) {
+  const { sums, stride, maxAlpha } = areas;
+  const { left, top, width, height } = photoCrop(src, zoom);
+  const corners = alphaScratch || new Float64Array((cols + 1) * (rows + 1) * 4);
+  const step = (cols + 1) * 4;
+  for (let y = 0; y <= rows; y++) {
+    const py = top + height * y / rows, iy = Math.min(src.sh - 1, Math.floor(py)), fy = py - iy;
+    for (let x = 0; x <= cols; x++) {
+      const px = left + width * x / cols, ix = Math.min(src.sw - 1, Math.floor(px)), fx = px - ix;
+      const p = y * step + x * 4, j = iy * stride + ix * 4;
+      for (let c = alphaScratch ? j + 3 : j; c < j + 4; c++) {
+        corners[p + c - j] =
+          (sums[c] * (1 - fx) + sums[c + 4] * fx) * (1 - fy) +
+          (sums[c + stride] * (1 - fx) + sums[c + stride + 4] * fx) * fy;
+      }
+    }
+  }
+  const cells = [];
+  let filled = 0;
+  const area = i => corners[i] + corners[i + step + 4] - corners[i + 4] - corners[i + step];
+  // Avoid breaking perfectly symmetric edges with floating-point noise.
+  const threshold = 0.4 * maxAlpha * width * height / (cols * rows) + 1e-9;
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const i = y * step + x * 4;
+      const a = area(i + 3);
+      if (alphaScratch) {
+        if (a > threshold) filled++;
+        continue;
+      }
+      cells.push(a > threshold ? [area(i) / a, area(i + 1) / a, area(i + 2) / a] : null);
+    }
+  }
+  return alphaScratch ? filled : cells;
+}
+
+// ---- Contrast and detail ------------------------------------------------
+// Bring back small features (eyes, outlines) lost to averaging. Ignore subtle
+// texture and flat-color artwork, and avoid sharpening along the outer edge.
+function sharpenPhoto(lab, cols, rows, amount) {
+  if (!amount || cols < 5 || rows < 5) return;
+  const light = lab.map(p => p?.[0]);
+  const levels = new Set(light.map(v => Math.round(v * 64)));
+  if (levels.size < 12) return;
+  const strength = Math.min(1, amount / 0.3);
+  for (let y = 1; y < rows - 1; y++) {
+    for (let x = 1; x < cols - 1; x++) {
+      const i = y * cols + x;
+      if (!lab[i]) continue;
+      let sum = 0, count = 0;
+      for (let r = Math.max(y - 2, 0); r <= Math.min(y + 2, rows - 1); r++) {
+        for (let c = Math.max(x - 2, 0); c <= Math.min(x + 2, cols - 1); c++) {
+          const v = light[r * cols + c];
+          if (v !== undefined) { sum += v; count++; }
+        }
+      }
+      const delta = light[i] - sum / count;
+      const edge = Math.sign(delta) * Math.max(0, Math.abs(delta) - 0.04);
+      lab[i][0] = clamp(light[i] + strength * clamp(edge * 1.35, -0.16, 0.055), 0, 1);
+    }
+  }
+}
+
+// Leave flat logos alone. Percentile stretching is unstable when most cells
+// share one tone, so only boost contrast when the exposure range supports it.
 function applyPunch(lab, amount) {
-  if (amount <= 0) return;
-  const Ls = lab.map((v) => v[0]).sort((a, b) => a - b);
-  const lo = Ls[Math.floor(Ls.length * 0.02)];
-  const hi = Ls[Math.floor(Ls.length * 0.98)];
-  const range = Math.max(1e-3, hi - lo);
+  if (amount <= 0 || !lab.length) return;
+  const levels = lab.map(p => p[0]).sort((a, b) => a - b);
+  const lo = levels[Math.floor(levels.length * 0.02)];
+  const hi = levels[Math.floor(levels.length * 0.98)];
+  if (hi - lo < 0.08) return;
   for (const v of lab) {
-    const stretched = clamp((v[0] - lo) / range, 0, 1);
-    v[0] += (stretched - v[0]) * amount;
-    const chroma = Math.hypot(v[1], v[2]);
-    const rolloff = 1 - Math.min(1, chroma * 3.2);
+    const stretched = clamp((v[0] - lo) / (hi - lo), 0, 1);
+    v[0] += clamp(stretched - v[0], -0.4, 0.4) * amount;
+    const rolloff = 1 - Math.min(1, Math.hypot(v[1], v[2]) * 3.2);
     const f = 1 + amount * 0.9 * rolloff;
     v[1] *= f;
     v[2] *= f;
   }
 }
 
-// ---- Quantization (median-cut seed → k-means → merge near-dupes) ----------
-function medianCutLab(points, n) {
-  if (!points.length) return [[0, 0, 0]];
-  let buckets = [points];
-  while (buckets.length < n) {
-    let bi = -1;
-    let br = -1;
-    let bc = 0;
-    buckets.forEach((b, idx) => {
-      if (b.length < 2) return;
-      const r = vecRanges(b);
-      const ch = r.indexOf(Math.max(r[0], r[1], r[2]));
-      if (r[ch] > br) {
-        br = r[ch];
-        bi = idx;
-        bc = ch;
-      }
-    });
-    if (bi < 0) break;
-    const b = buckets[bi];
-    b.sort((p, q) => p[bc] - q[bc]);
-    const mid = b.length >> 1;
-    buckets.splice(bi, 1, b.slice(0, mid), b.slice(mid));
-  }
-  return buckets.map(vecMean);
+// ---- Quantization -------------------------------------------------------
+// Farthest-first seeds keep rare high-contrast details (e.g. eyes). Seed with
+// the color nearest the overall mean, then repeatedly take the worst match.
+function colorError(p, q) {
+  return (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
 }
-function vecRanges(b) {
-  const lo = [Infinity, Infinity, Infinity];
-  const hi = [-Infinity, -Infinity, -Infinity];
-  for (const p of b) {
-    for (let c = 0; c < 3; c++) {
-      if (p[c] < lo[c]) lo[c] = p[c];
-      if (p[c] > hi[c]) hi[c] = p[c];
+function seedColors(points, n) {
+  const mean = [0, 0, 0];
+  for (const p of points) for (let c = 0; c < 3; c++) mean[c] += p[c] / points.length;
+  let next = nearestVec(mean, points);
+  const error = new Float64Array(points.length).fill(Infinity);
+  const seed = [];
+  while (seed.length < n) {
+    const p = points[next];
+    seed.push(p);
+    let worst = 0;
+    for (let i = 0; i < points.length; i++) {
+      error[i] = Math.min(error[i], colorError(p, points[i]));
+      if (error[i] > worst) { worst = error[i]; next = i; }
     }
+    if (worst < 0.04 ** 2) break;
   }
-  return [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+  return seed;
 }
-function vecMean(b) {
-  const s = [0, 0, 0];
-  for (const p of b) {
-    s[0] += p[0];
-    s[1] += p[1];
-    s[2] += p[2];
+
+// Start with all recipe colors. Remove whichever would cost the least total
+// squared error if its dots took their second choice. This keeps two-color
+// logos exact instead of using up a slot on a compromise color.
+function gelatinColors(points, count) {
+  const choices = Recipes.colors.map(c =>
+    rgbLinToOklab([1, 3, 5].map(i => linearChannel[parseInt(c.hex.slice(i, i + 2), 16)])));
+  const distances = choices.map(q => points.map(p => colorError(p, q)));
+  while (choices.length > count) {
+    const penalty = new Array(choices.length).fill(0);
+    for (let i = 0; i < points.length; i++) {
+      let nearest = Infinity, second = Infinity, winner = 0;
+      for (let j = 0; j < choices.length; j++) {
+        const d = distances[j][i];
+        if (d < nearest) { second = nearest; nearest = d; winner = j; }
+        else if (d < second) second = d;
+      }
+      penalty[winner] += second - nearest;
+    }
+    const remove = penalty.indexOf(Math.min(...penalty));
+    choices.splice(remove, 1);
+    distances.splice(remove, 1);
   }
-  const n = b.length || 1;
-  return [s[0] / n, s[1] / n, s[2] / n];
+  return choices;
 }
 function nearestVec(p, arr) {
   let best = 0;
   let bd = Infinity;
   for (let i = 0; i < arr.length; i++) {
-    const dx = p[0] - arr[i][0];
-    const dy = p[1] - arr[i][1];
-    const dz = p[2] - arr[i][2];
-    const d = dx * dx + dy * dy + dz * dz;
+    const d = colorError(p, arr[i]);
     if (d < bd) {
       bd = d;
       best = i;
@@ -836,15 +1119,13 @@ function mergeReps(reps, thr) {
 }
 
 // ---- Assignment (nearest, or Floyd–Steinberg dither over the grid) --------
-function assignNearest(lab, reps) {
-  return lab.map((p) => nearestVec(p, reps));
-}
 function assignDither(lab, reps, cols, rows) {
-  const work = lab.map((v) => v.slice());
-  const idx = new Array(lab.length);
+  const work = lab.map(v => v && v.slice());
+  const idx = new Array(lab.length).fill(-1);
   const push = (cc, rr, e, w) => {
     if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) return;
     const j = rr * cols + cc;
+    if (!work[j]) return;
     work[j][0] += e[0] * w;
     work[j][1] += e[1] * w;
     work[j][2] += e[2] * w;
@@ -853,6 +1134,7 @@ function assignDither(lab, reps, cols, rows) {
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
       const p = work[i];
+      if (!p) continue;
       const k = nearestVec(p, reps);
       idx[i] = k;
       const e = [p[0] - reps[k][0], p[1] - reps[k][1], p[2] - reps[k][2]];
@@ -865,171 +1147,262 @@ function assignDither(lab, reps, cols, rows) {
   return idx;
 }
 
-// Background = the rep that dominates the border, if it covers ≥ half of it.
-function detectBgRep(idx, cols, rows) {
-  const counts = new Map();
-  let total = 0;
-  const mark = (i) => {
-    counts.set(idx[i], (counts.get(idx[i]) || 0) + 1);
-    total++;
-  };
-  for (let c = 0; c < cols; c++) {
-    mark(c);
-    mark((rows - 1) * cols + c);
+// ---- Fitting and palette -------------------------------------------------
+function photoColorName(hex) {
+  if (imgEls.gelatin.checked) return Recipes.colors.find(c => c.hex === hex).name;
+  const [l, a, b] = rgbLinToOklab([1, 3, 5].map(i => linearChannel[parseInt(hex.slice(i, i + 2), 16)]));
+  if (Math.hypot(a, b) < 0.033) {
+    return l < 0.26 ? 'Black' : l > 0.93 ? 'White' : l < 0.48 ? 'Charcoal' : l > 0.77 ? 'Silver' : 'Gray';
   }
-  for (let r = 1; r < rows - 1; r++) {
-    mark(r * cols);
-    mark(r * cols + cols - 1);
-  }
-  let bg = -1;
-  let bc = -1;
-  counts.forEach((n, k) => {
-    if (n > bc) {
-      bc = n;
-      bg = k;
-    }
-  });
-  // Only treat it as background if one color clearly dominates the border, so a
-  // busy edge doesn't get mistaken for a solid backdrop.
-  return total > 0 && bc / total >= 0.7 ? bg : -1;
+  const h = (Math.atan2(b, a) * 180 / Math.PI + 360) % 360;
+  const hue = h < 12 ? 'pink' : h < 42 ? 'red' : h < 78 ? (l < 0.64 ? 'brown' : 'orange') :
+    h < 112 ? 'yellow' : h < 138 ? 'lime' : h < 166 ? 'green' : h < 202 ? 'teal' :
+    h < 231 ? 'aqua' : h < 279 ? 'blue' : h < 331 ? 'purple' : 'pink';
+  return l < 0.43 ? 'Dark ' + hue : l > 0.82 ? 'Light ' + hue : hue[0].toUpperCase() + hue.slice(1);
 }
 
-// Grid dimensions from the Detail slider, keeping the photo's aspect ratio and
-// respecting the app's max grid (60 × 40).
-function imageGridDims() {
-  const detail = clamp(parseInt(imgEls.detail.value, 10) || 24, 10, 40);
+function imageGridDims(detail = Number(imgEls.detail.value)) {
   const ar = imgImage.naturalWidth / imgImage.naturalHeight;
-  let cols;
-  let rows;
-  if (ar >= 1) {
-    cols = detail;
-    rows = Math.max(1, Math.round(detail / ar));
-  } else {
-    rows = detail;
-    cols = Math.max(1, Math.round(detail * ar));
-  }
-  return { cols: clamp(cols, 1, 60), rows: clamp(rows, 1, 40) };
+  const max = ar > 1 ? Math.min(60, Math.round(40 * ar)) : 40;
+  const edge = clamp(Math.round(detail), 1, max);
+  const cols = ar > 1 ? edge : Math.max(1, Math.round(edge * ar));
+  const rows = ar > 1 ? Math.max(1, Math.round(edge / ar)) : edge;
+  return { cols, rows, max };
 }
 
-// Recompute the quantized result from the current controls + image.
+function photoIntegrals() {
+  if (imgEls.dropBg.checked && imgSrc.cutout === undefined) {
+    const mask = edgeBackground(imgSrc);
+    imgSrc.cutout = mask ? photoAreas(imgSrc, mask) : null;
+  }
+  return (imgEls.dropBg.checked && imgSrc.cutout) || imgSrc.full;
+}
+
+function samplePhoto(detail) {
+  const { cols, rows } = imageGridDims(detail);
+  const areas = photoIntegrals();
+  const zoom = Number(imgEls.zoom.value) / 100 || 1;
+  const key = [cols, rows, zoom, imgPan.x, imgPan.y, areas === imgSrc.full].join('/');
+  if (imgCellCache?.key !== key) {
+    const lin = sampleCellsLinear(imgSrc, areas, cols, rows, zoom);
+    const shots = lin.filter(Boolean).length;
+    imgCellCache = { key, cols, rows, lin, shots, droppedBg: areas !== imgSrc.full };
+  }
+  return imgCellCache;
+}
+
+// A thin line can vanish on an even grid and reappear on the next odd one.
+// Count alpha coverage at every possible size, reusing the same scratch array.
+// Opaque images need just a multiplication instead of a sampling pass.
+function fitPhotoToBudget() {
+  const budget = clamp(Math.floor(Number(imgEls.budget.value)), 1, 2400);
+  const areas = photoIntegrals();
+  const zoom = Number(imgEls.zoom.value) / 100 || 1;
+  const opaque = areas.sums.at(-1) === imgSrc.sw * imgSrc.sh;
+  const key = opaque ? 'full' : [zoom, imgPan.x, imgPan.y, imgEls.dropBg.checked].join('/');
+  if (imgSrc.fit?.key !== key) {
+    const { max } = imageGridDims();
+    const counts = [];
+    const scratch = opaque ? null : new Float64Array(61 * 41 * 4);
+    for (let edge = 1; edge <= max; edge++) {
+      const { cols, rows } = imageGridDims(edge);
+      counts.push(opaque ? cols * rows : sampleCellsLinear(imgSrc, areas, cols, rows, zoom, scratch));
+    }
+    imgSrc.fit = { key, counts };
+  }
+  const { counts } = imgSrc.fit;
+  let best = 0;
+  counts.forEach((n, i) => {
+    if (n <= budget && n >= counts[best]) best = i;
+  });
+  imgEls.detail.value = best + 1;
+}
+
 function computeImageResult() {
-  const { cols, rows } = imageGridDims();
-  const nColors = clamp(parseInt(imgEls.colors.value, 10) || 6, 2, 12);
-  const amount = clamp(parseInt(imgEls.vibrance.value, 10) || 0, 0, 100) / 100;
-  const dither = imgEls.dither.checked;
-  const dropBg = imgEls.dropBg.checked;
+  const { cols, rows, lin, shots, droppedBg } = samplePhoto();
+  const nColors = clamp(Number(imgEls.colors.value), 2, 12);
+  const amount = clamp(Number(imgEls.vibrance.value), 0, 100) / 100;
+  const lab = lin.map(v => v && rgbLinToOklab(v));
+  const points = lab.filter(Boolean);
+  if (!points.length) return { cols, rows, cells: lin.slice(), palette: [], shots, droppedBg };
+  sharpenPhoto(lab, cols, rows, amount);
+  applyPunch(points, amount);
 
-  // Per-cell linear averages, cached until the grid size changes.
-  if (!imgCellCache || imgCellCache.cols !== cols || imgCellCache.rows !== rows) {
-    imgCellCache = { cols, rows, lin: sampleCellsLinear(imgSrc, cols, rows) };
+  let reps;
+  if (imgEls.gelatin.checked) {
+    reps = gelatinColors(points, nColors);
+  } else {
+    reps = kmeans(points, seedColors(points, nColors), 8);
+    const distinct = mergeReps(reps, 0.045);
+    if (distinct.length < reps.length) reps = kmeans(points, distinct, 3);
   }
-  const lab = imgCellCache.lin.map(rgbLinToOklab);
-  applyPunch(lab, amount);
-
-  let reps = medianCutLab(lab.map((v) => v.slice()), nColors);
-  reps = kmeans(lab, reps, 6);
-  reps = mergeReps(reps, 0.05);
-
-  const idx = dither ? assignDither(lab, reps, cols, rows) : assignNearest(lab, reps);
-  const bgRep = dropBg ? detectBgRep(idx, cols, rows) : -1;
-
-  // Build the palette from colors actually used (first-appearance order) so the
-  // shopping list never lists an empty flavor. Background cells become empty.
+  const idx = imgEls.dither.checked
+    ? assignDither(lab, reps, cols, rows)
+    : lab.map(p => p ? nearestVec(p, reps) : -1);
   const repHex = reps.map(oklabToHex);
-  const cells = new Array(cols * rows);
-  const order = [];
-  const nameByHex = new Map();
-  for (let i = 0; i < idx.length; i++) {
-    if (idx[i] === bgRep) {
-      cells[i] = null;
-      continue;
-    }
-    const hex = repHex[idx[i]];
-    cells[i] = hex;
-    if (!nameByHex.has(hex)) {
-      nameByHex.set(hex, `Photo ${order.length + 1}`);
-      order.push(hex);
-    }
-  }
-  const palette = order.map((hex) => ({ hex, name: nameByHex.get(hex) }));
-  return { cols, rows, palette, cells, droppedBg: bgRep >= 0 };
+  const cells = idx.map(i => i < 0 ? null : repHex[i]);
+  const names = new Map();
+  const palette = [...new Set(cells.filter(Boolean))].map(hex => {
+    const base = photoColorName(hex);
+    const count = (names.get(base) || 0) + 1;
+    names.set(base, count);
+    return { hex, name: count === 1 ? base : base + ' ' + count };
+  });
+  return { cols, rows, palette, cells, shots, droppedBg };
 }
 
 function drawImagePreview(result) {
   const cvs = imgEls.preview;
-  const cell = clamp(Math.floor(340 / result.cols), 4, 18);
-  const w = result.cols * cell;
-  const h = result.rows * cell;
-  cvs.width = w;
-  cvs.height = h;
+  const cell = Math.floor(840 / Math.max(result.cols, result.rows));
+  cvs.width = result.cols * cell;
+  cvs.height = result.rows * cell;
   const ctx = cvs.getContext('2d');
-  const bg = (THEME_PNG[state.theme] || THEME_PNG.light).bg;
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-  const rad = (cell / 2) * 0.86;
-  for (let i = 0; i < result.cells.length; i++) {
-    if (!result.cells[i]) continue; // empty (dropped background) cell
-    const col = i % result.cols;
-    const row = Math.floor(i / result.cols);
-    ctx.fillStyle = result.cells[i];
-    ctx.beginPath();
-    ctx.arc(col * cell + cell / 2, row * cell + cell / 2, rad, 0, Math.PI * 2);
-    ctx.fill();
+  imgEls.compare.textContent = showOriginal ? 'Show dots' : 'Show original';
+  if (showOriginal) {
+    const { left, top, width, height } = photoCrop(imgSrc, Number(imgEls.zoom.value) / 100);
+    ctx.drawImage(imgSrc.canvas, left, top, width, height, 0, 0, cvs.width, cvs.height);
+  } else {
+    ctx.lineWidth = Math.max(1, cell * 0.026);
+    ctx.strokeStyle = 'rgba(100, 100, 120, 0.4)';
+    result.cells.forEach((hex, i) => {
+      if (!hex) return;
+      const x = (i % result.cols + 0.5) * cell;
+      const y = (Math.floor(i / result.cols) + 0.5) * cell;
+      ctx.fillStyle = hex;
+      ctx.beginPath();
+      ctx.arc(x, y, cell * 0.46, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
   }
+
+  const counts = new Map();
+  for (const c of result.cells) if (c) counts.set(c, (counts.get(c) || 0) + 1);
+  let boxes = 0;
+  imgEls.palette.replaceChildren();
+  for (const { hex, name } of result.palette) {
+    const n = counts.get(hex);
+    boxes += Math.ceil(n / state.yieldPerBox);
+    const swatch = document.createElement('span');
+    swatch.style.backgroundColor = hex;
+    swatch.title = name + ' · ' + n;
+    swatch.setAttribute('role', 'img');
+    swatch.setAttribute('aria-label', swatch.title);
+    imgEls.palette.append(swatch);
+  }
+  const { shots, cols, rows, palette } = result;
+  const summary = `${shots} shot${shots === 1 ? '' : 's'} · ${palette.length} color${palette.length === 1 ? '' : 's'} · ${boxes} box${boxes === 1 ? '' : 'es'}`;
+  imgEls.meta.textContent = shots ? summary : 'No dots visible. Try zooming in or changing the background setting.';
+  cvs.setAttribute('aria-label', showOriginal ? 'Original photo at the current zoom' : `${cols} by ${rows} layout, ${summary}`);
 }
 
+let imgFit = true; // explicit grid-size changes replace the numeric shot limit
 function refreshImagePreview() {
   imgRaf = 0;
   if (!imgImage) return;
+  if (imgFit) fitPhotoToBudget();
   imgResult = computeImageResult();
+  if (!imgFit) imgEls.budget.value = Math.max(1, imgResult.shots);
   drawImagePreview(imgResult);
-  imgEls.detailReadout.textContent = `${imgResult.cols}×${imgResult.rows}`;
+  const canPan = Number(imgEls.zoom.value) > 100;
+  imgEls.panHint.hidden = !canPan;
+  imgEls.tip.hidden = canPan || Number(imgEls.budget.value) >= 400 || imgResult.shots === 0;
+  imgEls.preview.tabIndex = canPan ? 0 : -1;
+  imgEls.preview.classList.toggle('pannable', canPan);
+  imgEls.detailReadout.textContent = `${imgResult.cols} × ${imgResult.rows}`;
+  imgEls.detail.setAttribute('aria-valuetext', imgEls.detailReadout.textContent);
   imgEls.colorsReadout.textContent = imgEls.colors.value;
-  imgEls.vibranceReadout.textContent = `${imgEls.vibrance.value}%`;
-  const flavors = imgResult.palette.length;
-  imgEls.meta.textContent =
-    `${imgResult.cols} × ${imgResult.rows} cells · ${flavors} flavor${flavors === 1 ? '' : 's'}` +
-    (imgResult.droppedBg ? ' · background dropped' : '');
+  imgEls.vibranceReadout.textContent = imgEls.vibrance.value + '%';
+  imgEls.zoomReadout.textContent = imgEls.zoom.value + '%';
+  imgEls.message.textContent = imgEls.dropBg.checked && !imgResult.droppedBg
+    ? 'No solid background found. Transparent areas stay empty automatically.' : '';
+  imgEls.apply.disabled = !imgResult.shots;
 }
 
 function scheduleImagePreview() {
-  if (imgRaf) return;
-  imgRaf = requestAnimationFrame(refreshImagePreview);
+  if (!imgRaf) imgRaf = requestAnimationFrame(refreshImagePreview);
+}
+
+function cancelPhotoWork() {
+  if (imgRequest) URL.revokeObjectURL(imgRequest);
+  if (imgRaf) cancelAnimationFrame(imgRaf);
+  imgRequest = imgDrag = null;
+  imgRaf = 0;
 }
 
 function loadImageFile(file) {
-  if (!file || !file.type.startsWith('image/')) return;
+  if (!file) return;
+  cancelPhotoWork();
+  imgImage = imgSrc = imgCellCache = imgResult = null;
+  imgEls.apply.disabled = true;
+  imgEls.editor.hidden = true;
+  imgEls.compare.hidden = true;
+  showOriginal = false;
+  imgEls.dropText.textContent = 'Choose a photo or drop it here';
+  imgEls.file.value = ''; // allow re-selecting the same file
+  if ((file.type && !file.type.startsWith('image/')) || !file.size) {
+    imgEls.message.textContent = 'Please choose an image such as a JPEG, PNG or WebP.';
+    return;
+  }
+  if (file.size > 30 * 1024 * 1024) {
+    imgEls.message.textContent = 'That file is too large. Try a photo under 30 MB.';
+    return;
+  }
+  imgEls.message.textContent = 'Preparing your preview…';
   const url = URL.createObjectURL(file);
+  imgRequest = url;
   const img = new Image();
-  img.onload = () => {
+  img.onload = img.onerror = () => {
+    // Ignore an old decode that finished after replacement or cancellation.
+    if (imgRequest !== url) return;
     URL.revokeObjectURL(url);
-    imgImage = img;
-    imgSrc = buildImageSource(img);
-    imgCellCache = null;
-    [imgEls.detail, imgEls.colors, imgEls.vibrance, imgEls.dither, imgEls.dropBg, imgEls.apply]
-      .forEach((el) => { el.disabled = false; });
-    imgEls.dropText.textContent = `${file.name} — tweak the controls below.`;
-    refreshImagePreview();
-  };
-  img.onerror = () => {
-    URL.revokeObjectURL(url);
-    imgEls.meta.textContent = "Couldn't read that image — try a different file.";
+    imgRequest = null;
+    try {
+      const { naturalWidth, naturalHeight } = img;
+      if (!naturalWidth || !naturalHeight) throw new Error('No image data');
+      imgSrc = buildImageSource(img);
+      if (!imgSrc.full.maxAlpha) {
+        imgEls.message.textContent = 'This image is fully transparent. Choose another photo.';
+        return;
+      }
+      imgImage = { naturalWidth, naturalHeight };
+      imgPan = { x: 0.5, y: 0.5 };
+      imgEls.zoom.value = 100;
+      imgEls.detail.max = imageGridDims().max;
+      imgFit = true;
+      refreshImagePreview();
+      imgEls.dropText.textContent = 'Change photo';
+      imgEls.editor.hidden = false;
+      imgEls.compare.hidden = false;
+    } catch {
+      imgImage = imgSrc = imgCellCache = imgResult = null;
+      imgEls.message.textContent = 'Couldn’t read that photo. Try saving it as a JPEG or PNG.';
+    }
   };
   img.src = url;
 }
 
 function openImageModal() {
-  imgEls.overlay.hidden = false;
-  if (!imgImage) {
-    imgEls.meta.textContent = 'Choose a photo to get started.';
-  } else {
-    refreshImagePreview();
+  showOriginal = false;
+  showDialog(imgEls.overlay, imgEls.fromPhoto);
+  if (imgImage) refreshImagePreview();
+  else if (!imgRequest) {
+    imgEls.message.textContent = 'A close-up with a simple background works best. Your photo stays on this device.';
+    imgEls.file.focus({ preventScroll: true });
   }
 }
-function closeImageModal() { imgEls.overlay.hidden = true; }
+function closeImageModal() {
+  cancelPhotoWork();
+  hideDialog(imgEls.overlay);
+}
 
 function applyImageToGrid() {
-  if (!imgResult) return;
+  // Keyboard users can apply between two animation frames.
+  if (imgRaf) {
+    cancelAnimationFrame(imgRaf);
+    refreshImagePreview();
+  }
+  if (!imgResult?.shots) return;
   // Stash current state for one-level undo.
   imgSnapshot = {
     cols: state.cols,
@@ -1039,6 +1412,7 @@ function applyImageToGrid() {
     palette: state.palette.map((c) => ({ ...c })),
     cells: state.cells.slice(),
   };
+  resetEditorHistory();
   state.cols = imgResult.cols;
   state.rows = imgResult.rows;
   state.shape = 'rectangle'; // a photo is rectangular; user can re-apply a shape after
@@ -1057,6 +1431,7 @@ function applyImageToGrid() {
 
 function undoImageToGrid() {
   if (!imgSnapshot) return;
+  resetEditorHistory();
   state.cols = imgSnapshot.cols;
   state.rows = imgSnapshot.rows;
   state.shape = imgSnapshot.shape;
@@ -1071,63 +1446,218 @@ function undoImageToGrid() {
   buildGrid();
   imgSnapshot = null;
   imgEls.undoPhoto.hidden = true;
+  imgEls.fromPhoto.focus({ preventScroll: true });
 }
 
 // --- Pointer painting ---
-function indexFromEvent(e) {
-  const target = e.target.closest('.cell');
-  if (!target) return -1;
-  return parseInt(target.dataset.index, 10);
+// Pointer capture also works on touchscreens, where pointerover may never
+// fire. Map the full square around a dot so small gaps never swallow taps.
+function indexFromEvent(e, rect) {
+  const col = Math.floor((e.clientX - rect.left) / rect.width * state.cols);
+  const row = Math.floor((e.clientY - rect.top) / rect.height * state.rows);
+  if (col < 0 || col >= state.cols || row < 0 || row >= state.rows) return -1;
+  return row * state.cols + col;
+}
+
+function paintLine(start, end, value) {
+  if (end < 0) return;
+  if (start < 0 || start === end) return applyPaint(end, value);
+  const x = start % state.cols, y = Math.floor(start / state.cols);
+  const dx = end % state.cols - x, dy = Math.floor(end / state.cols) - y;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  for (let s = 1; s <= steps; s++) {
+    const col = x + Math.round(dx * s / steps);
+    const row = y + Math.round(dy * s / steps);
+    applyPaint(row * state.cols + col, value);
+  }
+}
+
+function setZoom(on) {
+  editor.board.classList.toggle('zoomed', on);
+  editor.zoom.setAttribute('aria-pressed', on);
+  editor.zoom.textContent = on ? 'Fit grid' : 'Zoom in';
+  const touch = window.matchMedia?.('(pointer: coarse)').matches;
+  document.getElementById('paintTip').textContent = touch
+    ? (on ? 'Tap to paint. Swipe to move around.' : 'Tap or drag to paint. Select the eraser to clear dots.')
+    : (on ? 'Drag to paint. Scroll to move around.' : 'Drag to paint. Right-click to erase.');
 }
 
 els.grid.addEventListener('pointerdown', (e) => {
-  const i = indexFromEvent(e);
+  if (!e.isPrimary || state.painting || (e.button !== 0 && e.button !== 2)) return;
+  const rect = els.grid.getBoundingClientRect();
+  const i = indexFromEvent(e, rect);
   if (i < 0) return;
-  e.preventDefault();
-  state.painting = true;
-  if (e.button === 2) {
-    const prev = state.selected;
-    state.selected = ERASER;
-    applyPaint(i);
-    state.selected = prev;
-  } else {
-    applyPaint(i);
+  const tapOnly = e.pointerType === 'touch' && editor.board.classList.contains('zoomed');
+  if (!tapOnly) e.preventDefault();
+  els.grid.focus({ preventScroll: true });
+  els.grid.setPointerCapture(e.pointerId);
+  setCursor(i);
+  const value = e.button === 2 || state.selected === ERASER ? EMPTY : state.selected;
+  state.painting = { id: e.pointerId, value, last: i, rect, tapOnly };
+  if (!tapOnly) applyPaint(i, value);
+});
+
+els.grid.addEventListener('pointermove', (e) => {
+  const stroke = state.painting;
+  if (stroke.id !== e.pointerId || stroke.tapOnly) return;
+  const i = indexFromEvent(e, stroke.rect);
+  if (stroke.last === i) return;
+  paintLine(stroke.last, i, stroke.value);
+  stroke.last = i;
+});
+
+function endStroke(e) {
+  const stroke = state.painting;
+  if (stroke.id !== e.pointerId) return;
+  if (e.type === 'pointerup') {
+    const i = indexFromEvent(e, stroke.rect);
+    if (!stroke.tapOnly || i === stroke.last) paintLine(stroke.last, i, stroke.value);
+    if (i >= 0) setCursor(i);
   }
-});
-
-els.grid.addEventListener('pointerover', (e) => {
-  if (!state.painting) return;
-  const i = indexFromEvent(e);
-  if (i >= 0) applyPaint(i);
-});
-
-window.addEventListener('pointerup', () => (state.painting = false));
+  state.painting = false;
+}
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  els.grid.addEventListener(event, endStroke);
+}
+window.addEventListener('blur', () => { state.painting = false; });
 els.grid.addEventListener('contextmenu', (e) => e.preventDefault());
+els.grid.addEventListener('keydown', e => {
+  if (state.painting || e.altKey || e.ctrlKey || e.metaKey) return;
+  const col = cursor % state.cols;
+  let next = cursor;
+  switch (e.key) {
+    case 'ArrowRight': if (col < state.cols - 1) next++; break;
+    case 'ArrowLeft': if (col > 0) next--; break;
+    case 'ArrowUp': if (cursor >= state.cols) next -= state.cols; break;
+    case 'ArrowDown': if (cursor + state.cols < state.cells.length) next += state.cols; break;
+    case 'Home': next -= col; break;
+    case 'End': next += state.cols - 1 - col; break;
+    case 'Enter':
+    case ' ': applyPaint(cursor, state.selected === ERASER ? EMPTY : state.selected); break;
+    case 'Delete':
+    case 'Backspace': applyPaint(cursor, EMPTY); break;
+    default: return;
+  }
+  e.preventDefault();
+  setCursor(next);
+  gridCells[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+});
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented ||
+      e.target.closest('input, textarea, select, [contenteditable], [role="dialog"]') ||
+      document.querySelector('.modal-overlay:not([hidden]), dialog[open]')) return;
+  const key = e.key.toLowerCase();
+  if (key !== 'z' && key !== 'y') return;
+  e.preventDefault();
+  restoreEdit(key === 'y' || e.shiftKey);
+});
+
+// Use the image from an explicit paste only. Don't read the clipboard on load
+// or intercept text input, other dialogs, or the separate submission form.
+document.addEventListener('paste', e => {
+  if (e.defaultPrevented || !e.clipboardData || (currentDialog && currentDialog.overlay !== imgEls.overlay)) return;
+  if (e.target !== document.body && !e.target.closest?.('.layout, .topbar, #imageOverlay')) return;
+  if (e.target.closest('textarea, [contenteditable], input:not([type=file])')) return;
+  const file = [...e.clipboardData.files].find(f => f.type.startsWith('image/'));
+  if (!file) return;
+  e.preventDefault();
+  if (imgEls.overlay.hidden) openImageModal();
+  loadImageFile(file);
+});
+
+// File drops on the workspace or photo button share the same local preview.
+for (const zone of [editor.board, document.getElementById('photoStart')]) {
+  zone.addEventListener('dragover', e => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    zone.classList.add('dragover');
+  });
+  zone.addEventListener('dragleave', e => {
+    if (!zone.contains(e.relatedTarget)) zone.classList.remove('dragover');
+  });
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('dragover');
+    if (!e.dataTransfer.files.length) return;
+    openImageModal();
+    loadImageFile(e.dataTransfer.files[0]);
+  });
+}
 
 // --- Wire up controls ---
-els.applyGrid.addEventListener('click', resizeGrid);
+document.getElementById('gridSize').addEventListener('submit', e => {
+  e.preventDefault();
+  resizeGrid();
+});
+for (const name of ['cocktail', 'flag']) {
+  document.getElementById(name + 'Preset').addEventListener('click', () => {
+    startEdit();
+    loadExample(name);
+  });
+}
+editor.zoom.addEventListener('click', () => setZoom(!editor.board.classList.contains('zoomed')));
+editor.undo.addEventListener('click', () => restoreEdit());
+editor.redo.addEventListener('click', () => restoreEdit(true));
+editor.name.addEventListener('change', () => renameColor(editor.name.value));
+editor.name.addEventListener('keydown', e => {
+  if (e.key === 'Enter') editor.name.blur();
+});
+editor.replace.addEventListener('change', () => replaceColor(editor.replace.value));
+editor.remove.addEventListener('click', () => removeColor(state.selected));
 els.clearGrid.addEventListener('click', clearGrid);
 els.strength.addEventListener('input', () => {
   state.strength = parseFloat(els.strength.value);
   updateLiquor();
 });
+els.yield.addEventListener('input', () => {
+  if (els.yield.value && els.yield.validity.valid) {
+    state.yieldPerBox = els.yield.valueAsNumber;
+    updateLiquor();
+  }
+});
 els.yield.addEventListener('change', () => {
-  state.yieldPerBox = clamp(parseInt(els.yield.value, 10) || 1, 1, 24);
+  state.yieldPerBox = els.yield.value === '' ? state.yieldPerBox
+    : clamp(Math.round(els.yield.valueAsNumber), 8, 24);
   els.yield.value = state.yieldPerBox;
   updateLiquor();
 });
 els.addColor.addEventListener('click', () => els.colorInput.click());
-els.colorInput.addEventListener('input', (e) => addColor(e.target.value));
+// A native picker emits many input events as the user drags. Add only the final color.
+els.colorInput.addEventListener('change', (e) => addColor(e.target.value));
 els.exportPng.addEventListener('click', exportPng);
 
 // Instructions modal
 els.openInstructions.addEventListener('click', openModal);
+document.getElementById('printRecipe').addEventListener('click', () => window.print());
+// Browser print shortcuts should produce the same plan as the recipe button.
+window.addEventListener('beforeprint', () => {
+  if (els.modalOverlay.hidden && state.tallyRows.length) {
+    renderRecipe();
+    els.modalOverlay.hidden = false;
+  }
+});
+window.addEventListener('afterprint', () => {
+  if (currentDialog?.overlay !== els.modalOverlay) els.modalOverlay.hidden = true;
+});
 els.closeInstructions.addEventListener('click', closeModal);
 els.modalOverlay.addEventListener('click', (e) => {
   if (e.target === els.modalOverlay) closeModal();
 });
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !els.modalOverlay.hidden) closeModal();
+  if (!currentDialog) return;
+  const { overlay } = currentDialog;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    overlay.querySelector('.modal-close').click();
+  } else if (e.key === 'Tab') {
+    const focusable = [...overlay.querySelectorAll('button, input, textarea, a[href], [tabindex]')]
+      .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+    const first = focusable[0], last = focusable.at(-1);
+    if (document.activeElement === (e.shiftKey ? first : last) || !overlay.contains(document.activeElement)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  }
 });
 
 // Ad bar dismiss
@@ -1142,15 +1672,63 @@ imgEls.cancel.addEventListener('click', closeImageModal);
 imgEls.overlay.addEventListener('click', (e) => {
   if (e.target === imgEls.overlay) closeImageModal();
 });
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !imgEls.overlay.hidden) closeImageModal();
-});
 imgEls.file.addEventListener('change', (e) => loadImageFile(e.target.files[0]));
-imgEls.detail.addEventListener('input', scheduleImagePreview);
+imgEls.compare.addEventListener('click', () => {
+  showOriginal = !showOriginal;
+  if (imgResult) drawImagePreview(imgResult);
+});
+// Show the effect of changes immediately. Zoom and pan work in both views.
+imgEls.editor.addEventListener('input', (event) => {
+  if (event.target !== imgEls.zoom) showOriginal = false;
+});
+imgEls.budget.addEventListener('input', () => {
+  if (!imgEls.budget.value || !imgEls.budget.validity.valid) return;
+  imgFit = true;
+  scheduleImagePreview();
+});
+imgEls.budget.addEventListener('change', () => {
+  imgEls.budget.value = imgEls.budget.value === '' ? 150 : clamp(Math.floor(Number(imgEls.budget.value)), 1, 2400);
+  imgFit = true;
+  scheduleImagePreview();
+});
+imgEls.detail.addEventListener('input', () => {
+  imgFit = false;
+  scheduleImagePreview();
+});
 imgEls.colors.addEventListener('input', scheduleImagePreview);
 imgEls.vibrance.addEventListener('input', scheduleImagePreview);
 imgEls.dither.addEventListener('change', scheduleImagePreview);
 imgEls.dropBg.addEventListener('change', scheduleImagePreview);
+imgEls.gelatin.addEventListener('change', scheduleImagePreview);
+imgEls.zoom.addEventListener('input', () => {
+  if (Number(imgEls.zoom.value) === 100) imgPan = { x: 0.5, y: 0.5 };
+  scheduleImagePreview();
+});
+imgEls.preview.addEventListener('pointerdown', e => {
+  const travel = Number(imgEls.zoom.value) / 100 - 1;
+  if (!travel || !e.isPrimary || e.button !== 0) return;
+  const { width, height } = imgEls.preview.getBoundingClientRect();
+  imgDrag = { id: e.pointerId, pan: imgPan, x: e.clientX, y: e.clientY,
+    width: width * travel, height: height * travel };
+  imgEls.preview.setPointerCapture(e.pointerId);
+});
+imgEls.preview.addEventListener('pointermove', e => {
+  if (!imgDrag || e.pointerId !== imgDrag.id) return;
+  imgPan = {
+    x: clamp(imgDrag.pan.x + (imgDrag.x - e.clientX) / imgDrag.width, 0, 1),
+    y: clamp(imgDrag.pan.y + (imgDrag.y - e.clientY) / imgDrag.height, 0, 1)
+  };
+  scheduleImagePreview();
+});
+imgEls.preview.addEventListener('lostpointercapture', () => { imgDrag = null; });
+imgEls.preview.addEventListener('keydown', e => {
+  const move = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+  if (!move || imgEls.panHint.hidden) return;
+  e.preventDefault();
+  imgPan.x = clamp(imgPan.x + move[0] * 0.1, 0, 1);
+  imgPan.y = clamp(imgPan.y + move[1] * 0.1, 0, 1);
+  scheduleImagePreview();
+});
 imgEls.apply.addEventListener('click', applyImageToGrid);
 imgEls.undoPhoto.addEventListener('click', undoImageToGrid);
 ['dragover', 'dragleave', 'drop'].forEach((type) => {
@@ -1164,8 +1742,4 @@ imgEls.undoPhoto.addEventListener('click', undoImageToGrid);
 
 // --- Init ---
 initTheme();
-state.cells = new Array(state.cols * state.rows).fill(EMPTY);
-recomputeActive();
-buildShapeButtons();
-buildPalette();
-generateFlag(); // start with a flag so the page is never blank
+loadExample('cocktail');

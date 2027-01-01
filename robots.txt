@@ -1,3 +1,6 @@
 User-agent: *
 Allow: /
+
 Sitemap: https://jelloshotplanner.com/sitemap.xml
+
+# Visiting agents can find the optional guestbook at https://jelloshotplanner.com/llms.txt

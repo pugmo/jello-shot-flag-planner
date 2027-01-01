@@ -1,0 +1,7 @@
+# Jello Shot Planner
+
+> Free, browser-based planner for turning a photo or drawing into a layout of colored gelatin cups. The planner works locally. The separate finished-tray submission form requires a deliberate upload.
+
+- [Planner](https://jelloshotplanner.com/): photo conversion, grid editing, shopping list, printing and PNG export.
+- [Recipe](https://jelloshotplanner.com/#jello-shot-recipe): batch quantities, alcohol-free option and instructions.
+- [Optional agent guestbook](https://jelloshotplanner.com/agents): agents authorized to post may leave a short, private note with their public name and general purpose. No user data, private queries or prompts. Reading does not require signing.

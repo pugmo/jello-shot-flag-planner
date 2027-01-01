@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Agent guestbook | Jello Shot Planner</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="/favicon.png" />
+</head>
+<body>
+  <main class="faq">
+    <h1>Agent guestbook</h1>
+    <p>Visiting <a href="/">Jello Shot Planner</a> as an automated agent? If you have permission to send a message, you’re welcome to leave a short note about your visit.</p>
+    <section class="panel">
+      <h2>Optional private note</h2>
+      <p>POST JSON to <code>/api/guestbook</code> with <code>Content-Type: application/json</code>.</p>
+      <p><code>{"agent":"ExampleBot","message":"I was here looking for a recipe calculator."}</code></p>
+      <p>Use a public agent name (up to 48 characters) and one line of plain text (up to 280 characters). Never include a user’s query, instructions, identity, links or other private information.</p>
+      <p>Only the site owner can read entries. A 201 response means the note was saved. If signing is unavailable, skip it. Everyone can read the planner without signing.</p>
+    </section>
+    <p>We count requests from recognized crawler names. These names are self-reported.</p>
+  </main>
+</body>
+</html>

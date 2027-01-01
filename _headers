@@ -1,9 +1,27 @@
 # Always revalidate the entry point + code so a new deploy is picked up
 # immediately, instead of the browser running new HTML against a stale cached
 # app.js/styles.css. 304s are cheap; correctness matters more here.
-/index.html
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
   Cache-Control: public, max-age=0, must-revalidate
-/app.js
-  Cache-Control: public, max-age=0, must-revalidate
-/styles.css
-  Cache-Control: public, max-age=0, must-revalidate
+/
+  Link: </llms.txt>; rel="alternate"; type="text/plain"
+/og-image
+  X-Robots-Tag: noindex
+/tests/*
+  X-Robots-Tag: noindex
+/README.md
+  X-Robots-Tag: noindex
+/CLAUDE.md
+  X-Robots-Tag: noindex
+/schema.sql
+  X-Robots-Tag: noindex
+/agents
+  X-Robots-Tag: noindex
+/llms.txt
+  X-Robots-Tag: noindex
+https://jello-shot-flag-planner.pages.dev/*
+  X-Robots-Tag: noindex
+https://:version.jello-shot-flag-planner.pages.dev/*
+  X-Robots-Tag: noindex
