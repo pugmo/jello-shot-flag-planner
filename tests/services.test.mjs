@@ -126,7 +126,7 @@ test('Cloudflare sends one private JPEG and accepts delivery or queueing to the 
     const [url, init] = mail.mock.calls.at(-1).arguments;
     assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + env.CF_ACCOUNT_ID + '/email/sending/send');
     assert.equal(init.method, 'POST');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     assert.equal(init.headers.Authorization, 'Bearer ' + env.CF_EMAIL_TOKEN);
     assert.equal(init.headers['Content-Type'], 'application/json');
     const message = JSON.parse(init.body);
@@ -138,6 +138,16 @@ test('Cloudflare sends one private JPEG and accepts delivery or queueing to the 
   }
   assert.equal(mail.mock.callCount(), 2);
   assert.deepEqual(query('SELECT bucket, hits FROM intake_limits'), [{ bucket: 'photos', hits: 2 }]);
+});
+
+test('the mail handler never follows a provider redirect with a photo or token', async t => {
+  const { photo, mail } = cloudflareInbox(t);
+  mail.mock.mockImplementation(async () => Response.redirect('https://elsewhere.example/', 307));
+  const response = await photo();
+  assert.equal(response.status, 502);
+  assert.equal(mail.mock.callCount(), 1);
+  assert.equal(mail.mock.calls[0].arguments[1].redirect, 'manual');
+  assert.doesNotMatch(await response.text(), /elsewhere|mock-cloudflare-token/);
 });
 
 test('Cloudflare failures consume quota without retries, fallback sends or exposed details', async t => {

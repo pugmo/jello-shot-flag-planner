@@ -59,8 +59,10 @@ export async function onRequest({ request, env }) {
       ? `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/email/sending/send`
       : 'https://api.resend.com/emails';
     const token = cloudflare ? env.CF_EMAIL_TOKEN : env.RESEND_API_KEY;
+    // Older Pages runtimes reject redirect: 'error' before making a request.
+    // With manual mode, 3xx fails the ok check without forwarding credentials.
     const result = await fetch(endpoint, {
-      method: 'POST', redirect: 'error',
+      method: 'POST', redirect: 'manual',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(email),
     });
