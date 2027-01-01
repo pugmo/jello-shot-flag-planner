@@ -41,11 +41,15 @@ Use the **Pages** project connected to this repository, production branch `main`
 ### Private inbox and guestbook
 
 1. Create a Cloudflare D1 database and run [schema.sql](schema.sql) once in its console. Bind it as `PLANNER_DB` under the Pages project's **Settings → Bindings**. See [Pages D1 bindings](https://developers.cloudflare.com/pages/functions/bindings/#d1-databases).
-2. Verify a sending domain with [Resend](https://resend.com/docs/dashboard/domains/introduction) and create a [sending-only key](https://resend.com/docs/dashboard/api-keys/permissions) for that domain.
-3. In the production **Variables and Secrets** settings, set `REVIEW_EMAIL` to the private destination, `MAIL_FROM` to a sender at the verified domain and `RESEND_API_KEY` to the key. Use encrypted secrets. For local development only, Wrangler can read the ignored `.dev.vars` file.
+2. Set up [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/get-started/send-emails/) and [verify the review inbox](https://developers.cloudflare.com/email-service/configuration/destination-addresses/). Under **Connect → REST API**, create a token with only **Email Sending → Edit** for that account.
+3. In production **Variables and Secrets**, use encrypted secrets for `REVIEW_EMAIL` (the verified private destination), `MAIL_FROM` (a bare email address at the sending domain), `CF_ACCOUNT_ID` (the 32-character account ID) and `CF_EMAIL_TOKEN` (the sending token). For local development only, Wrangler can read the ignored `.dev.vars` file.
 4. Redeploy after settings changes. A GET to `/api/submissions` should return `{"enabled":true}` when all required bindings exist. This checks configuration presence. Confirm delivery with an authorized test photo before advertising the feature.
 
-**Share a photo** uses an independent file picker, preview and consent checkbox. The browser creates a JPEG up to 1 MiB. Only that copy is submitted for [email delivery](https://resend.com/docs/dashboard/emails/attachments). The owner reviews the attachment in the inbox and decides whether to feature it manually. The site has no public upload directory or auto-publish action. As with any incoming mail, treat submissions as untrusted. Missing mail settings leave intake closed. To pause it, set `SUBMISSIONS_OFF=1` and redeploy. To pause notes separately, set `GUESTBOOK_OFF=1`. Global limits are 12 photo attempts and 50 notes per UTC day.
+**Share a photo** uses an independent file picker, preview and consent checkbox. The browser creates a JPEG up to 1 MiB. Only that copy is submitted for [email delivery](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/). Cloudflare's [email preview](https://developers.cloudflare.com/email-service/configuration/domains/#email-preview) can retain the message and photo for about seven days. The owner reviews the attachment in the inbox and decides whether to feature it manually. The site has no public upload directory or auto-publish action. Treat submissions as untrusted.
+
+The form confirms that the provider accepted the message for delivery. Check **Email Sending → Activity log** for final delivery status. Missing mail settings leave intake closed. To pause it, set `SUBMISSIONS_OFF=1` and redeploy. To pause notes separately, set `GUESTBOOK_OFF=1`. Global limits are 12 photo attempts and 50 notes per UTC day.
+
+Existing deployments using `RESEND_API_KEY` instead of the two Cloudflare settings are still supported. Update the disclosure in the form if switching providers. The handler never retries through another provider.
 
 ### Checking agent activity
 

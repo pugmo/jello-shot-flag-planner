@@ -83,6 +83,95 @@ test('a photo is sent to the private review inbox only, never saved in D1 or ech
   assert.deepEqual(query('SELECT * FROM guestbook'), []);
 });
 
+function cloudflareInbox(t) {
+  const fixture = setup(t);
+  const { env } = fixture;
+  delete env.RESEND_API_KEY;
+  env.CF_ACCOUNT_ID = 'ab12'.repeat(8);
+  env.CF_EMAIL_TOKEN = 'mock-cloudflare-token';
+  return fixture;
+}
+
+test('Cloudflare requires a valid account, token and all shared bindings before intake', async t => {
+  const { env, status, photo, mail, query } = cloudflareInbox(t);
+  assert.deepEqual(await (await status()).json(), { enabled: true });
+  for (const key of Object.keys(env)) {
+    const original = env[key];
+    delete env[key];
+    assert.deepEqual(await (await status()).json(), { enabled: false });
+    assert.equal((await photo()).status, 503);
+    env[key] = original;
+  }
+  env.SUBMISSIONS_OFF = '1';
+  assert.equal((await photo()).status, 503);
+  delete env.SUBMISSIONS_OFF;
+  env.CF_ACCOUNT_ID = 'wrong/account';
+  env.RESEND_API_KEY = 'unused';
+  assert.equal((await photo()).status, 503);
+  assert.equal(mail.mock.callCount(), 0);
+  assert.deepEqual(query('SELECT * FROM intake_limits'), []);
+});
+
+test('Cloudflare sends one private JPEG and accepts delivery or queueing to the correct inbox', async t => {
+  const { env, photo, mail, query } = cloudflareInbox(t);
+  for (const state of ['delivered', 'queued']) {
+    mail.mock.mockImplementation(async () => Response.json({
+      success: true, errors: [],
+      result: { message_id: 'mock-id', delivered: [], queued: [], permanent_bounces: [],
+        suppressed_recipients: [], [state]: [env.REVIEW_EMAIL] },
+    }));
+    const response = await photo();
+    assert.equal(response.status, 202);
+    assert.doesNotMatch(await response.text(), /@|mock-|\/9j\//);
+    const [url, init] = mail.mock.calls.at(-1).arguments;
+    assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + env.CF_ACCOUNT_ID + '/email/sending/send');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.Authorization, 'Bearer ' + env.CF_EMAIL_TOKEN);
+    assert.equal(init.headers['Content-Type'], 'application/json');
+    const message = JSON.parse(init.body);
+    assert.deepEqual(message.to, [env.REVIEW_EMAIL]);
+    assert.equal(message.from, env.MAIL_FROM);
+    assert.match(message.subject, /pending review/i);
+    assert.deepEqual(message.attachments, [{ filename: 'tray.jpg', content: jpeg.toString('base64'),
+      type: 'image/jpeg', disposition: 'attachment' }]);
+  }
+  assert.equal(mail.mock.callCount(), 2);
+  assert.deepEqual(query('SELECT bucket, hits FROM intake_limits'), [{ bucket: 'photos', hits: 2 }]);
+});
+
+test('Cloudflare failures consume quota without retries, fallback sends or exposed details', async t => {
+  const { env, photo, mail } = cloudflareInbox(t);
+  env.RESEND_API_KEY = 'unused';
+  const inbox = [env.REVIEW_EMAIL];
+  const result = { message_id: 'mock-id', delivered: inbox };
+  const failures = [
+    { success: false, result },
+    { success: true, errors: [{ message: env.REVIEW_EMAIL }], result },
+    { success: true, result: { delivered: inbox } },
+    { success: true, result: { message_id: 'mock-id' } },
+    { success: true, result: { ...result, delivered: ['elsewhere@example.com'] } },
+    { success: true, result: { ...result, delivered: env.REVIEW_EMAIL } },
+    { success: true, result: { ...result, permanent_bounces: inbox } },
+    { success: true, result: { ...result, suppressed_recipients: inbox } },
+  ];
+  for (const failure of failures) {
+    mail.mock.mockImplementation(async () => Response.json(failure));
+    const response = await photo();
+    assert.equal(response.status, 502);
+    assert.doesNotMatch(await response.text(), /@|mock-|\/9j\//);
+  }
+  for (const status of [403, 409, 429, 500]) {
+    mail.mock.mockImplementation(async () => new Response(env.CF_EMAIL_TOKEN, { status }));
+    const response = await photo();
+    assert.equal(response.status, 502);
+    assert.doesNotMatch(await response.text(), /mock-/);
+  }
+  assert.equal((await photo()).status, 429);
+  assert.equal(mail.mock.callCount(), 12);
+  for (const call of mail.mock.calls) assert.equal(new URL(call.arguments[0]).hostname, 'api.cloudflare.com');
+});
+
 test('consent, origin, content and streaming size checks reject requests before using any quota', async t => {
   const { photo, mail, query } = setup(t);
   assert.equal((await photo(jpeg, { 'X-Photo-Consent': '' })).status, 403);

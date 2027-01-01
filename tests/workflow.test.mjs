@@ -119,6 +119,7 @@ test('photo to printable recipe and separate voluntary submission', {
   await t.test('email requires a separate photo, consent and a successful response', async () => {
     await page.click('#shareTray summary');
     await page.waitForSelector('#trayForm');
+    assert.match(await text('trayForm'), /Cloudflare.*private preview.*seven days/);
     assert.equal(api.length, 1);
     assert.equal(api[0].method(), 'GET');
     assert.ok(await page.isDisabled('#sendTray'));

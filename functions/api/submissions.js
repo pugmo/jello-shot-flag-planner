@@ -12,8 +12,21 @@ function asBase64(bytes) {
   return btoa(binary);
 }
 
+// A Cloudflare 200 can still describe a bounced or suppressed recipient.
+// Require a positive receipt for the one inbox this site sends to.
+function accepted(receipt, recipient) {
+  const result = receipt?.result;
+  if (receipt?.success !== true || !result?.message_id || receipt.errors?.length ||
+      result.permanent_bounces?.length || result.suppressed_recipients?.length) return false;
+  return [result.delivered, result.queued].some(list =>
+    Array.isArray(list) && list.includes(recipient));
+}
+
 export async function onRequest({ request, env }) {
-  const enabled = Boolean(env.PLANNER_DB && env.RESEND_API_KEY && env.REVIEW_EMAIL &&
+  // Never forward a photo to another provider if the first send fails.
+  const cloudflare = Boolean(env.CF_EMAIL_TOKEN);
+  const configured = cloudflare ? /^[a-f0-9]{32}$/i.test(env.CF_ACCOUNT_ID) : env.RESEND_API_KEY;
+  const enabled = Boolean(env.PLANNER_DB && configured && env.REVIEW_EMAIL &&
     env.MAIL_FROM && env.SUBMISSIONS_OFF !== '1');
   if (request.method === 'GET') {
     return Response.json({ enabled }, { headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
@@ -38,12 +51,24 @@ export async function onRequest({ request, env }) {
       text: 'A visitor submitted this finished tray and gave permission to feature the photo after review. Nothing is published automatically. Review before posting or delete this email to decline.',
       attachments: [{ filename: 'tray.jpg', content: asBase64(bytes) }],
     };
-    const result = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+    if (cloudflare) {
+      email.attachments[0].type = 'image/jpeg';
+      email.attachments[0].disposition = 'attachment';
+    }
+    const endpoint = cloudflare
+      ? `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/email/sending/send`
+      : 'https://api.resend.com/emails';
+    const token = cloudflare ? env.CF_EMAIL_TOKEN : env.RESEND_API_KEY;
+    const result = await fetch(endpoint, {
+      method: 'POST', redirect: 'error',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(email),
     });
-    if (!result.ok || !(await result.json()).id) return reply(502, 'Email unavailable.');
+    if (!result.ok) return reply(502, 'Email unavailable.');
+    const receipt = await result.json();
+    if (!(cloudflare ? accepted(receipt, env.REVIEW_EMAIL) : receipt?.id)) {
+      return reply(502, 'Email unavailable.');
+    }
     return reply(202, 'Photo sent for review.');
   } catch {
     return reply(503, 'Submission unavailable.');
