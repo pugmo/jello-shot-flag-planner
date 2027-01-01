@@ -1,26 +1,13 @@
 import { readLimited, reply, reserve } from '../lib/intake.js';
+import { mailConfigured, sendOwnerEmail } from '../lib/mail.js';
 import { discardPending, ensureGallery, savePending } from '../lib/gallery.js';
 import { createReview, reviewEmail, asBase64 } from '../lib/review-links.js';
 import { trayPhoto } from '../lib/photo.js';
 
 const maxBytes = 1024 * 1024;
 
-// A Cloudflare 200 can still describe a bounced or suppressed recipient.
-// Require a positive receipt for the one inbox this site sends to.
-function accepted(receipt, recipient) {
-  const result = receipt?.result;
-  if (receipt?.success !== true || !result?.message_id || receipt.errors?.length ||
-      result.permanent_bounces?.length || result.suppressed_recipients?.length) return false;
-  return [result.delivered, result.queued].some(list =>
-    Array.isArray(list) && list.includes(recipient));
-}
-
 export async function onRequest({ request, env }) {
-  // Never forward a photo to another provider if the first send fails.
-  const cloudflare = Boolean(env.CF_EMAIL_TOKEN);
-  const configured = cloudflare ? /^[a-f0-9]{32}$/i.test(env.CF_ACCOUNT_ID) : env.RESEND_API_KEY;
-  const enabled = Boolean(env.PLANNER_DB && configured && env.REVIEW_EMAIL &&
-    env.MAIL_FROM && env.SUBMISSIONS_OFF !== '1');
+  const enabled = Boolean(env.PLANNER_DB && mailConfigured(env) && env.SUBMISSIONS_OFF !== '1');
   if (request.method === 'GET') {
     return Response.json({ enabled }, { headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
   }
@@ -42,32 +29,13 @@ export async function onRequest({ request, env }) {
     const { record, links } = await createReview();
     if (!await savePending(env.PLANNER_DB, { ...record, photo })) return reply(503, 'Gallery is full.');
     unsent = record.id;
-    const email = {
-      from: env.MAIL_FROM,
-      to: [env.REVIEW_EMAIL],
-      ...reviewEmail(record, links),
-      attachments: [{ filename: 'tray.jpg', content: asBase64(photo) }],
-    };
-    if (cloudflare) {
-      email.attachments[0].type = 'image/jpeg';
-      email.attachments[0].disposition = 'attachment';
+    const attachment = { filename: 'tray.jpg', content: asBase64(photo) };
+    if (env.CF_EMAIL_TOKEN) {
+      attachment.type = 'image/jpeg';
+      attachment.disposition = 'attachment';
     }
-    const endpoint = cloudflare
-      ? `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/email/sending/send`
-      : 'https://api.resend.com/emails';
-    const token = cloudflare ? env.CF_EMAIL_TOKEN : env.RESEND_API_KEY;
-    // Older Pages runtimes reject redirect: 'error' before making a request.
-    // With manual mode, 3xx fails the ok check without forwarding credentials.
-    const result = await fetch(endpoint, {
-      method: 'POST', redirect: 'manual',
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(email),
-    });
-    if (!result.ok) return reply(502, 'Email unavailable.');
-    const receipt = await result.json();
-    if (!(cloudflare ? accepted(receipt, env.REVIEW_EMAIL) : receipt?.id)) {
-      return reply(502, 'Email unavailable.');
-    }
+    const sent = await sendOwnerEmail(env, { ...reviewEmail(record, links), attachments: [attachment] });
+    if (!sent) return reply(502, 'Email unavailable.');
     unsent = null;
     return reply(202, 'Photo sent for review.');
   } catch {

@@ -35,7 +35,10 @@ function setup(t) {
     },
     RESEND_API_KEY: 'fake-test-key', REVIEW_EMAIL: 'review@example.com', MAIL_FROM: 'app@example.com',
   };
-  const send = (handler, path, init) => handler({ env, request: new Request(origin + '/api/' + path, init) });
+  const work = [];
+  const send = (handler, path, init) => handler({
+    env, request: new Request(origin + '/api/' + path, init), waitUntil: p => work.push(p),
+  });
   const status = () => send(submissions, 'submissions');
   const photo = (body = jpeg, headers = {}) => send(submissions, 'submissions', {
     method: 'POST', body, duplex: 'half',
@@ -46,7 +49,7 @@ function setup(t) {
     headers: { 'Content-Type': contentType },
   });
   const query = sql => db.prepare(sql).all().map(row => ({ ...row }));
-  return { mail, db, env, status, photo, note, send, query };
+  return { mail, db, env, status, photo, note, send, query, work };
 }
 
 test('the inbox reveals only availability and fails closed without any required binding', async t => {
@@ -353,20 +356,88 @@ test('phone browser opens emailed links without placing secrets in request URLs'
   assert.deepEqual(errors, []);
 });
 
-test('guestbook accepts documented JSON, stores only trimmed fields and offers no read endpoint', async t => {
-  const { note, query, send, mail } = setup(t);
-  const result = await note({ ...entry, agent: ' ' + entry.agent, extra: 'discard' }, 'application/json; charset=utf-8');
+test('guestbook saves trimmed fields and emails only the owner, with no public read endpoint', async t => {
+  const { note, query, send, mail, env, work } = setup(t);
+  env.SUBMISSIONS_OFF = '1';
+  const result = await note({
+    agent: '  ' + entry.agent, message: entry.message + '  ', to: 'discard@example.com', subject: 'discard',
+  }, 'application/json; charset=utf-8');
   assert.equal(result.status, 201);
+  assert.doesNotMatch(await result.text(), /ExampleBot|recipe guide|@|fake-test-key/);
   assert.deepEqual(query('SELECT agent, message FROM guestbook'), [entry]);
   const get = await send(guestbook, 'guestbook');
   assert.equal(get.status, 405);
   assert.equal(get.headers.get('Cache-Control'), 'no-store');
   assert.doesNotMatch(await get.text(), /ExampleBot/);
+  await Promise.all(work);
+  assert.equal(mail.mock.callCount(), 1);
+  const [url, init] = mail.mock.calls[0].arguments;
+  assert.equal(url, 'https://api.resend.com/emails');
+  assert.equal(init.redirect, 'manual');
+  const { subject, text, ...envelope } = JSON.parse(init.body);
+  assert.deepEqual(envelope, { from: env.MAIL_FROM, to: [env.REVIEW_EMAIL] });
+  assert.match(subject, /guestbook/i);
+  assert.doesNotMatch(subject, /ExampleBot|recipe guide/);
+  assert.ok(text.includes(entry.agent) && text.includes(entry.message));
+  assert.doesNotMatch(init.body, /discard|fake-test-key|  ExampleBot|guide\.  /);
+});
+
+test('guestbook responds after saving without waiting for Cloudflare delivery', async t => {
+  const { note, env, mail, query, work } = cloudflareInbox(t);
+  const receipt = Promise.withResolvers();
+  mail.mock.mockImplementation(() => receipt.promise);
+  const warn = t.mock.method(console, 'warn', () => {});
+  assert.equal((await note()).status, 201);
+  assert.deepEqual(query('SELECT agent, message FROM guestbook'), [entry]);
+  assert.equal(work.length, 1);
+  receipt.resolve(Response.json({
+    success: true, result: { message_id: 'mock-id', queued: [env.REVIEW_EMAIL] },
+  }));
+  await Promise.all(work);
+  assert.equal(warn.mock.callCount(), 0);
+  assert.equal(mail.mock.callCount(), 1);
+  const [url, init] = mail.mock.calls[0].arguments;
+  assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + env.CF_ACCOUNT_ID + '/email/sending/send');
+  assert.equal(init.headers.Authorization, 'Bearer ' + env.CF_EMAIL_TOKEN);
+  assert.deepEqual(JSON.parse(init.body).to, [env.REVIEW_EMAIL]);
+});
+
+test('guestbook saves privately when alerts are disabled or mail is unconfigured', async t => {
+  const { note, env, mail, query, work } = setup(t);
+  env.GUESTBOOK_EMAIL_OFF = '1';
+  assert.equal((await note()).status, 201);
+  delete env.GUESTBOOK_EMAIL_OFF;
+  delete env.RESEND_API_KEY;
+  assert.equal((await note()).status, 201);
+  await Promise.all(work);
   assert.equal(mail.mock.callCount(), 0);
+  assert.deepEqual(query('SELECT agent, message FROM guestbook'), [entry, entry]);
+});
+
+test('guestbook mail failures preserve saved notes and log only generic warnings', async t => {
+  const { note, env, mail, query, work } = cloudflareInbox(t);
+  env.RESEND_API_KEY = 'unused';
+  const warn = t.mock.method(console, 'warn', () => {});
+  for (const send of [
+    async () => Response.json({ success: true, result: { message_id: 'mock-id', permanent_bounces: [env.REVIEW_EMAIL] } }),
+    async () => { throw new Error(env.CF_EMAIL_TOKEN); },
+  ]) {
+    mail.mock.mockImplementation(send);
+    const result = await note();
+    assert.equal(result.status, 201);
+    assert.doesNotMatch(await result.text(), /ExampleBot|recipe guide|@|mock-/);
+    await Promise.all(work);
+  }
+  assert.equal(mail.mock.callCount(), 2);
+  assert.equal(warn.mock.callCount(), 2);
+  for (const call of warn.mock.calls) {
+    assert.doesNotMatch(call.arguments.join(' '), /ExampleBot|recipe guide|@|mock-/);
+  }
+  assert.deepEqual(query('SELECT agent, message FROM guestbook'), [entry, entry]);
 });
 
 test('guestbook rejects invalid notes, handles outages and can be switched off', async t => {
-  const { note, env, query } = setup(t);
+  const { note, env, query, mail, db, work } = setup(t);
   for (const value of ['{', null, {}, { agent: 'Bot', message: 42 }, { ...entry, agent: 'x'.repeat(49) },
     ...[' ', 'two\nlines', 'a@b.com', 'https://example.com', 'x'.repeat(281)].map(message => ({ ...entry, message }))]) {
     assert.equal((await note(value)).status, 400);
@@ -377,25 +448,32 @@ test('guestbook rejects invalid notes, handles outages and can be switched off',
   env.GUESTBOOK_OFF = '1';
   assert.equal((await note()).status, 503);
   delete env.GUESTBOOK_OFF;
+  db.exec("CREATE TRIGGER fail_note BEFORE INSERT ON guestbook BEGIN SELECT RAISE(ABORT, 'full'); END");
+  assert.equal((await note()).status, 503);
   delete env.PLANNER_DB;
   assert.equal((await note()).status, 503);
   env.PLANNER_DB = { prepare() { throw new Error('unavailable'); } };
   assert.equal((await note()).status, 503);
   assert.deepEqual(query('SELECT * FROM guestbook'), []);
+  await Promise.all(work);
+  assert.equal(mail.mock.callCount(), 0);
 });
 
 test('daily caps are independent, atomic under concurrent submissions and reset at UTC rollover', async t => {
-  const { db, note, photo, mail, query } = setup(t);
+  const { db, note, photo, mail, query, work } = setup(t);
   for (const [submit, limit, accepted] of [[note, 50, 201], [photo, 12, 202]]) {
     const results = await Promise.all(Array.from({ length: limit + 3 }, () => submit()));
     assert.equal(results.filter(r => r.status === accepted).length, limit);
     assert.equal(results.filter(r => r.status === 429).length, 3);
   }
-  assert.equal(mail.mock.callCount(), 12);
+  await Promise.all(work);
+  assert.equal(mail.mock.callCount(), 50 + 12);
   assert.equal(query('SELECT * FROM guestbook').length, 50);
   db.exec("UPDATE intake_limits SET day = date('now', '-1 day')");
   assert.equal((await note()).status, 201);
   assert.equal((await photo()).status, 202);
+  await Promise.all(work);
+  assert.equal(mail.mock.callCount(), 51 + 13);
   assert.deepEqual(query('SELECT hits FROM intake_limits'), [{ hits: 1 }, { hits: 1 }]);
 });
 
@@ -409,11 +487,12 @@ async function visit(env, path, name, method = 'GET') {
 }
 
 test('recognized crawler GETs count by canonical name and path, excluding private request data', async t => {
-  const { env, query, db } = setup(t);
+  const { env, query, db, mail } = setup(t);
   await visit(env, '/?private=one', 'Mozilla/5.0 (compatible; GPTBot/1.2; extra details)');
   await visit(env, '/', 'gptbot');
   await visit(env, '/robots.txt', 'GPTBot');
   await visit(env, '/llms.txt', 'ClaudeBot/1.0');
+  await visit(env, '/agents', 'GPTBot');
   await visit(env, '/', 'Mozilla/5.0');
   await visit(env, '/', 'OtherGPTBot');
   await visit(env, '/', 'GPTBot', 'HEAD');
@@ -421,10 +500,11 @@ test('recognized crawler GETs count by canonical name and path, excluding privat
   await visit(env, '/styles.css', 'GPTBot');
   db.exec("INSERT INTO crawler_requests VALUES(date('now','-30 days'),'OldBot','/',100)");
   assert.deepEqual(query('SELECT agent, requests, homepage_requests FROM recent_crawlers ORDER BY requests DESC'), [
-    { agent: 'GPTBot', requests: 3, homepage_requests: 2 },
+    { agent: 'GPTBot', requests: 4, homepage_requests: 2 },
     { agent: 'ClaudeBot', requests: 1, homepage_requests: 0 },
   ]);
   assert.doesNotMatch(JSON.stringify(query('SELECT * FROM crawler_requests')), /private|extra details|Mozilla/);
+  assert.equal(mail.mock.callCount(), 0);
 });
 
 test('missing or broken analytics never block the planner or log raw headers', async t => {

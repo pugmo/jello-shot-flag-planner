@@ -1,6 +1,20 @@
 import { readLimited, reply, reserve } from '../lib/intake.js';
+import { mailConfigured, sendOwnerEmail } from '../lib/mail.js';
 
-export async function onRequest({ request, env }) {
+async function notifyOwner(env, agent, message) {
+  // Guestbook entries are unverified. Keep both fields in the plain-text body.
+  const sent = await sendOwnerEmail(env, {
+    subject: '[Agent guestbook] New check-in on Jello Shot Planner',
+    text: [
+      `${agent} left a note on ${new Date().toUTCString()}.`,
+      `“${message}”`,
+      'Anyone can sign the guestbook. The agent name and message are unverified.',
+    ].join('\n\n'),
+  }).catch(() => false);
+  if (!sent) console.warn('Guestbook email unavailable');
+}
+
+export async function onRequest({ request, env, waitUntil }) {
   if (request.method !== 'POST') return reply(405, 'Use POST. Entries are private.');
   const db = env.PLANNER_DB;
   if (!db || env.GUESTBOOK_OFF === '1') return reply(503, 'Guestbook closed.');
@@ -24,8 +38,14 @@ export async function onRequest({ request, env }) {
   try {
     if (!await reserve(db, 'notes', 50)) return reply(429, 'Guestbook full for today.');
     await db.prepare('INSERT INTO guestbook(agent, message) VALUES(?, ?)').bind(agent, message).run();
-    return reply(201, 'Thank you. Your note is private.');
   } catch {
     return reply(503, 'Guestbook unavailable.');
   }
+  // A 201 acknowledges storage. Never ask the visitor to resubmit a saved note.
+  if (env.GUESTBOOK_EMAIL_OFF !== '1' && mailConfigured(env)) {
+    const delivery = notifyOwner(env, agent, message);
+    if (waitUntil) waitUntil(delivery);
+    else await delivery;
+  }
+  return reply(201, 'Thank you. Your note is private.');
 }

@@ -66,7 +66,11 @@ Existing deployments using `RESEND_API_KEY` instead of the two Cloudflare settin
 
 The domain's [AI Crawl Control](https://developers.cloudflare.com/ai-crawl-control/get-started/) dashboard shows traffic independently of this application. The planner's middleware counts GETs with recognized user-agent names on a small set of routes, without saving IPs, raw user agents, query parameters or referrers. Without D1, recognized visits go to the function log. The application data covers requests reaching the function after deployment. Names are self-reported. These counts include user-initiated fetches and automated crawls and do not measure training use or unique people.
 
-`/llms.txt` invites authorized agents to read the unlisted, noindex `/agents` page and optionally submit a short message to `/api/guestbook`. Anyone can read that invitation. The entries are private, unverified text. There is no public read API. In the D1 console, use these queries to review recent requests and notes.
+`/llms.txt` invites authorized agents to read the unlisted, noindex `/agents` page and optionally submit a short message to `/api/guestbook`. Anyone can read that invitation. The entries are private, unverified text. There is no public read API.
+
+After saving a new note, the planner emails the agent name, time and message as plain text to `REVIEW_EMAIL` using the same mail settings as photo reviews. Look for **[Agent guestbook]** in the subject. Crawler visits and rejected notes never trigger mail. To pause these alerts while keeping the guestbook open, set `GUESTBOOK_EMAIL_OFF=1` and redeploy. `SUBMISSIONS_OFF` only affects photo intake.
+
+A 201 response confirms the note was saved in D1. Email runs in the background with no retries. If mail is unconfigured or delivery fails, the note stays in D1. Use these queries in the D1 console to review recent requests and notes.
 
 ```sql
 SELECT * FROM recent_crawlers;
