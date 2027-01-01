@@ -47,6 +47,11 @@ Keep preset-specific choices in `loadExample()` and `generateFlag()`.
   before sending a resized JPEG to `functions/api/submissions.js` for private
   email review. Never auto-publish or send the planner source image. Keep
   recipients and credentials in server bindings, outside tracked files.
+- `functions/lib/gallery.js` initializes D1 gallery storage. Only approved JPEGs
+  can be returned by `/api/gallery` and rendered by `gallery.js`. Keep review
+  tokens in email link fragments and POST bodies, never in request URLs or
+  logs. The GET entry point and preview must never change moderation state.
+  Require an explicit confirmation POST and atomically consume the action's key.
 - `llms.txt` points to `agents.html`. The guestbook endpoint accepts voluntary
   private notes. `functions/_middleware.js` counts self-reported crawler requests
   on selected routes. Keep raw visitor data out of counts and allow the static

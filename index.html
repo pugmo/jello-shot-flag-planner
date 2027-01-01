@@ -77,6 +77,7 @@
   <link rel="stylesheet" href="photo.css" />
   <link rel="stylesheet" href="recipe.css" />
   <link rel="stylesheet" href="seo.css" />
+  <link rel="stylesheet" href="gallery.css" />
 </head>
 <body>
   <header class="topbar">
@@ -229,16 +230,18 @@
     </summary>
     <p id="shareStatus" role="status">Checking the submission inbox…</p>
     <form id="trayForm" aria-label="Share a tray photo" hidden>
-      <p>Choose a separate photo to email to the site owner for review. Nothing posts automatically. Please leave out people and personal details.</p>
+      <p>Choose a separate photo of your finished tray. Leave out people and personal details. The owner receives a copy by email and has 14 days to approve it for the public gallery.</p>
       <p>Cloudflare delivers the email and can keep a private preview of the message and photo for about seven days.</p>
       <label>Finished tray photo
         <input id="trayFile" type="file" accept="image/jpeg,image/png,image/webp" required />
       </label>
       <img id="trayPreview" alt="Photo selected for review" hidden />
-      <label class="consent"><input id="trayConsent" type="checkbox" required /> I own this photo and give permission to feature it on this website after review.</label>
+      <label class="consent"><input id="trayConsent" type="checkbox" required /> I own this photo and give permission to show it in the public gallery after review.</label>
       <button id="sendTray" class="btn btn-primary" disabled>Send for review</button>
     </form>
   </details>
+
+  <section id="gallery" class="panel community-gallery" aria-labelledby="galleryTitle" hidden></section>
 
   <aside class="adbar" id="adbar" aria-label="Sponsored banner">
     <span class="ad-label">Ad</span>
@@ -390,5 +393,6 @@
   <script src="recipes.js"></script>
   <script src="app.js"></script>
   <script src="share.js"></script>
+  <script src="gallery.js"></script>
 </body>
 </html>

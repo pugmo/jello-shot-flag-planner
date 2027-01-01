@@ -1,16 +1,9 @@
 import { readLimited, reply, reserve } from '../lib/intake.js';
+import { discardPending, ensureGallery, savePending } from '../lib/gallery.js';
+import { createReview, reviewEmail, asBase64 } from '../lib/review-links.js';
+import { trayPhoto } from '../lib/photo.js';
 
 const maxBytes = 1024 * 1024;
-
-// The form sends a single canvas-generated JPEG, never a file name, remote
-// URL, destination address or user-supplied email headers.
-function asBase64(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 8192) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  }
-  return btoa(binary);
-}
 
 // A Cloudflare 200 can still describe a bounced or suppressed recipient.
 // Require a positive receipt for the one inbox this site sends to.
@@ -38,18 +31,22 @@ export async function onRequest({ request, env }) {
     return reply(403, 'Please send from the planner with permission to share.');
   }
   if (request.headers.get('Content-Type') !== 'image/jpeg') return reply(415, 'JPEG required.');
+  let unsent;
   try {
     const bytes = await readLimited(request, maxBytes);
     if (!bytes) return reply(413, 'Please try a smaller photo.');
-    if (bytes.length < 128 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255 ||
-        bytes.at(-2) !== 255 || bytes.at(-1) !== 217) return reply(400, 'Invalid photo.');
+    const photo = trayPhoto(bytes);
+    if (!photo) return reply(400, 'Invalid photo.');
     if (!await reserve(env.PLANNER_DB, 'photos', 12)) return reply(429, 'The inbox is full for today.');
+    await ensureGallery(env.PLANNER_DB);
+    const { record, links } = await createReview();
+    if (!await savePending(env.PLANNER_DB, { ...record, photo })) return reply(503, 'Gallery is full.');
+    unsent = record.id;
     const email = {
       from: env.MAIL_FROM,
       to: [env.REVIEW_EMAIL],
-      subject: '[Pending review] Jello Shot Planner tray',
-      text: 'A visitor submitted this finished tray and gave permission to feature the photo after review. Nothing is published automatically. Review before posting or delete this email to decline.',
-      attachments: [{ filename: 'tray.jpg', content: asBase64(bytes) }],
+      ...reviewEmail(record, links),
+      attachments: [{ filename: 'tray.jpg', content: asBase64(photo) }],
     };
     if (cloudflare) {
       email.attachments[0].type = 'image/jpeg';
@@ -71,8 +68,13 @@ export async function onRequest({ request, env }) {
     if (!(cloudflare ? accepted(receipt, env.REVIEW_EMAIL) : receipt?.id)) {
       return reply(502, 'Email unavailable.');
     }
+    unsent = null;
     return reply(202, 'Photo sent for review.');
   } catch {
     return reply(503, 'Submission unavailable.');
+  } finally {
+    if (unsent) {
+      await discardPending(env.PLANNER_DB, unsent).catch(() => console.warn('Pending cleanup deferred'));
+    }
   }
 }

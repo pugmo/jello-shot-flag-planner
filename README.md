@@ -32,7 +32,7 @@ node --test tests/*.test.*
 - `tests/photo.test.cjs` measures color error in OKLab, feature contrast, transparent and masked outlines, shot limits, stale image handling, and all 66 two-color combinations. Set `PHOTO_REF=7289f4d` to measure the original converter where applicable.
 - `tests/editor.test.mjs` checks every shape and grid size plus editing, touch, keyboard, draw frequency and export. `tests/workflow.test.mjs` exercises import through printing and the separate submission form with network requests intercepted.
 - `tests/recipes.test.cjs` checks batch arithmetic and color suggestions. `tests/seo.test.mjs` checks crawlability, HTML, links, metadata, images and structured data. It cannot predict Google rankings.
-- `tests/services.test.mjs` runs the real schema in memory with a mock sender. No test calls a live mail API.
+- `tests/services.test.mjs` uses the real schema with a mock sender and follows the email links on a phone-sized browser. The gallery storage, UI and review page tests cover expiry, decisions, public visibility and navigation. No test calls a live mail API.
 
 ## Cloudflare Pages setup
 
@@ -45,7 +45,15 @@ Use the **Pages** project connected to this repository, production branch `main`
 3. In production **Variables and Secrets**, use encrypted secrets for `REVIEW_EMAIL` (the verified private destination), `MAIL_FROM` (a bare email address at the sending domain), `CF_ACCOUNT_ID` (the 32-character account ID) and `CF_EMAIL_TOKEN` (the sending token). For local development only, Wrangler can read the ignored `.dev.vars` file.
 4. Redeploy after settings changes. A GET to `/api/submissions` should return `{"enabled":true}` when all required bindings exist. This checks configuration presence. Confirm delivery with an authorized test photo before advertising the feature.
 
-**Share a photo** uses an independent file picker, preview and consent checkbox. The browser creates a JPEG up to 1 MiB. Only that copy is submitted for [email delivery](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/). Cloudflare's [email preview](https://developers.cloudflare.com/email-service/configuration/domains/#email-preview) can retain the message and photo for about seven days. The owner reviews the attachment in the inbox and decides whether to feature it manually. The site has no public upload directory or auto-publish action. Treat submissions as untrusted.
+### Reviewing a tray
+
+Open the **[Pending review]** email for that tray. Tap **Approve** or **Reject**, check the photo and confirm the choice. Approval adds it to the [community gallery](https://jelloshotplanner.com/#gallery). Rejection deletes the planner's pending copy. Keep the email for approved trays. Its **Remove from gallery** link lets you take the photo down later. Removing a tray deletes the site's copy without affecting email attachments or copies people already saved.
+
+Keep the email private. Anyone with a link can use that action. Approval and rejection expire after 14 days or when either decision is confirmed. The separate removal link works once, only while that tray is public. Opening a link previews the photo without changing its status. If a mail app strips the link fragment, open the full emailed link in your browser with JavaScript enabled. Emails sent before this feature launched have no links or pending record. Use **Share a photo** again to create a new review request.
+
+**Share a photo** uses an independent file picker, preview and consent checkbox. The browser creates a JPEG up to 1 MiB. The server checks the JPEG structure and removes metadata before saving and [emailing](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/) the same copy. Cloudflare's [email preview](https://developers.cloudflare.com/email-service/configuration/domains/#email-preview) can retain the message, private links and photo for about seven days. Treat incoming photos as untrusted.
+
+The first gallery request creates the D1 table and indexes using `functions/lib/gallery.js`. Expired pending photos become inaccessible immediately and are purged during subsequent uploads and periodic gallery reads. The 360 MiB total image budget leaves room for the other D1 data. If the gallery is empty, its section is hidden. Public endpoints only return approved photos. Email links use the canonical production hostname. Do not use the production DB or sender in preview deployments.
 
 The form confirms that the provider accepted the message for delivery. Check **Email Sending → Activity log** for final delivery status. Missing mail settings leave intake closed. To pause it, set `SUBMISSIONS_OFF=1` and redeploy. To pause notes separately, set `GUESTBOOK_OFF=1`. Global limits are 12 photo attempts and 50 notes per UTC day.
 
